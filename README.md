@@ -1,0 +1,62 @@
+# Bezel Builder
+
+Per-game bezels for **RetroArch** and **standalone DuckStation** on Linux (Fedora, Bazzite, SteamOS).
+It scans your ROM library, matches every game to a [Bezel Project](https://github.com/thebezelproject)
+bezel, and writes each emulator's own per-game config. It doesn't depend on any frontend: no EmuDeck
+or ES-DE files are modified, so it keeps working whichever frontend launches the game.
+
+- **RetroArch**: per-game overrides in `config/<core>/<rom>.cfg`, written for every installed core that runs the system.
+- **DuckStation**: the native `[BorderOverlay]` in `gamesettings/<SERIAL>.ini`. PS1 serials are read from the disc
+  (cue/bin, iso, chd, pbp, m3u) and mapped to exact Redump names via DuckStation's game database.
+- **Safe**: everything is written inside your home folder, pre-existing configs are backed up, and every change is
+  recorded in a manifest. `bezel-builder undo` reverts all of it. ROM files are only ever read.
+
+See [docs/RESEARCH.md](docs/RESEARCH.md) for how each part was verified against the emulators' source code.
+
+## Usage
+
+```sh
+bezel-builder detect             # what was found (ROM root, RetroArch, DuckStation, cores)
+bezel-builder match              # which bezel each game gets, colour-coded by confidence
+bezel-builder match --low-only   # only the doubtful ones
+bezel-builder apply --dry-run    # every file that would be written; writes nothing
+bezel-builder apply              # do it
+bezel-builder undo               # put everything back
+bezel-builder gui                # the desktop app (or just launch the AppImage)
+```
+
+Options: `--roms PATH`, `--system psx snes`, `--style theme|sa`, `--fit adaptive|exact`,
+`--resolution 1080p|1440p|4k|WxH` (exact fit only), `--offline`.
+
+### Fit modes (RetroArch)
+
+- **Adaptive** (default) is resolution-independent. The game is drawn full-height at the bezel's screen aspect,
+  and the overlay is scaled so its transparent "screen" lands exactly on the game. It works at any 16:9
+  resolution, including Gamescope game mode, but crops a few percent off the bezel's outer edge.
+- **Exact** is a pixel-perfect custom viewport for one output resolution.
+
+DuckStation's border overlay is resolution-independent by design, so it needs no setting.
+
+## Data locations
+
+| What | Where |
+|---|---|
+| Settings | `~/.config/bezel-builder/settings.json` |
+| Download cache, manifest, backups | `~/.local/share/bezel-builder/` |
+| Installed bezel images | `<retroarch>/overlays/bezel-builder/` (readable by the Flatpak) |
+
+## Development
+
+```sh
+pip install -e '.[gui,dev]'
+pytest                                   # uses the fake ROM tree in tests/fixtures/
+python3 tests/fixtures/make_fixtures.py  # regenerate fixtures (needs chdman for the .chd)
+python3 tools/build_index.py             # rebuild bundled Bezel Project indexes
+./build-appimage.sh                      # build the AppImage
+```
+
+CHD serial reading uses [libchdr](https://github.com/rtissera/libchdr) (BSD-3), bundled in the AppImage.
+Set `BEZEL_BUILDER_LIBCHDR=/path/to/libchdr.so` when running from source.
+
+Bezel artwork is by The Bezel Project and is downloaded from their repositories on demand; it isn't
+redistributed here.

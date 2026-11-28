@@ -1,0 +1,166 @@
+"""End-to-end over the fake ROM tree: plan, dry run, apply, re-apply, undo."""
+from pathlib import Path
+
+import pytest
+
+from bezel_builder import cfgfile, paths
+from tests.conftest import snapshot
+
+
+def run(engine):
+    engine.scan()
+    engine.identify()
+    engine.match_all()
+    return engine.plan()
+
+
+def ra_override(retroarch, core, stem) -> dict:
+    p = retroarch.overrides_dir / core / f"{stem}.cfg"
+    return cfgfile.ra_parse(p.read_text())
+
+
+def test_matches_on_fixture_tree(engine):
+    engine.scan()
+    engine.identify()
+    ms = engine.match_all()
+    st = {k.split("/", 1)[1]: (m.status, m.entry.name if m.entry else None) for k, m in ms.items()}
+    assert st["Final Fantasy VII (USA) (Disc 1).cue"] == ("exact", "Final Fantasy VII (USA) (Disc 1)")
+    assert st["Castlevania SOTN.cue"] == ("serial", "Castlevania - Symphony of the Night (USA)")
+    assert st["Spyro the Dragon.pbp"][0] in ("serial", "normalized")
+    assert st["Metal Gear Solid (USA).m3u"] == ("serial", "Metal Gear Solid (USA) (Disc 1)")
+    assert st["My Homebrew Demo.cue"] == ("fallback", "Sony-PlayStation")
+    assert st["Super Metroid (USA).smc"][0] == "normalized"
+    assert st["Legend of Zelda, The - A Link to the Past (USA).sfc"][0] == "exact"
+    assert st["Zzyzx Homebrew (World).sfc"][0] == "none"   # no SNES system bezel in the fixture set
+    assert st["Some GBA Game (USA).gba"][0] == "none"       # no GBA set at all
+
+
+def test_dry_run_writes_nothing(engine, home):
+    before = snapshot(home)
+    plan = run(engine)
+    assert plan.ops
+    statuses = {engine.op_status(op) for op in plan.ops}
+    assert statuses <= {"create", "update", "unchanged", "backup+merge", "backup+overwrite"}
+    after = snapshot(home)
+    # only caches (hole detection) may appear, inside the app's own data dir
+    new = set(after) - set(before)
+    assert all(p.startswith(".local/share/bezel-builder/cache/") for p in new)
+
+
+def test_apply_retroarch(engine, retroarch):
+    plan = run(engine)
+    counts = engine.apply(plan)
+    assert counts["errors"] == 0 and counts["written"] > 0
+    for core in ("Beetle PSX HW", "SwanStation"):
+        o = ra_override(retroarch, core, "Final Fantasy VII (USA) (Disc 1)")
+        assert o["input_overlay_enable"] == "true" and o["input_overlay_opacity"] == "1.000000"
+        # explicitly neutralises EmuDeck's content-dir overlay scale / aspect values
+        assert o["input_overlay_aspect_adjust_landscape"] == "0.000000"
+        assert float(o["input_overlay_scale_landscape"]) == pytest.approx(108 / 104, abs=1e-5)
+        assert o["aspect_ratio_index"] == "20"
+        ocfg = Path(o["input_overlay"])
+        assert ocfg.is_file() and ocfg.is_relative_to(retroarch.overlays_dir / "bezel-builder")
+        assert 'overlay0_overlay = "Final Fantasy VII (USA) (Disc 1).png"' in ocfg.read_text()
+        assert (ocfg.parent / "Final Fantasy VII (USA) (Disc 1).png").is_file()
+    # disc 2 file gets the disc-2 bezel
+    o2 = ra_override(retroarch, "Beetle PSX HW", "Final Fantasy VII (USA) (Disc 2)")
+    assert o2["input_overlay"].endswith("Final Fantasy VII (USA) (Disc 2).cfg")
+    # m3u launch name and its disc files
+    assert ra_override(retroarch, "SwanStation", "Metal Gear Solid (USA)")["input_overlay"].endswith("(Disc 1).cfg")
+    assert ra_override(retroarch, "SwanStation", "Metal Gear Solid (USA) (Disc 2)")["input_overlay"].endswith("(Disc 2).cfg")
+    # SNES only for the installed SNES core; never for cores that aren't installed
+    assert ra_override(retroarch, "Snes9x", "Super Mario World (USA)")["input_overlay_enable"] == "true"
+    assert not (retroarch.overrides_dir / "bsnes").exists()
+    assert not (retroarch.overrides_dir / "Beetle PSX").exists()
+    # EmuDeck's own file is untouched
+    assert "1.060000" in (retroarch.overrides_dir / "Beetle PSX HW" / "psx.cfg").read_text()
+
+
+def test_apply_duckstation(engine, duckstation):
+    engine.apply(run(engine))
+    gs = duckstation.gamesettings_dir
+    ff7 = cfgfile.ini_get_section((gs / "SCUS-94163.ini").read_text(), "BorderOverlay")
+    assert ff7["PresetName"] == "Custom" and Path(ff7["ImagePath"]).is_absolute()
+    assert Path(ff7["ImagePath"]).is_file()
+    assert (ff7["DisplayStartX"], ff7["DisplayStartY"], ff7["DisplayEndX"], ff7["DisplayEndY"]) == ("26", "2", "166", "106")
+    assert not (gs / "SCUS-94164.ini").exists()         # disc set uses disc 1's serial only
+    assert (gs / "SLUS-00594.ini").exists()              # m3u -> first disc serial
+    assert (gs / "SLUS-01108.ini").exists() or not __import__("bezel_builder.identify.chd").identify.chd.available()
+
+
+def test_existing_configs_backed_up_and_merged(engine, retroarch, duckstation):
+    pre = retroarch.overrides_dir / "SwanStation" / "Crash Bandicoot (USA).cfg"
+    pre.parent.mkdir(parents=True, exist_ok=True)
+    pre.write_text('# mine\nvideo_shader = "crt.slangp"\ninput_overlay_enable = "false"\n')
+    ini = duckstation.gamesettings_dir / "SCUS-94900.ini"
+    ini.write_text("[GPU]\nResolutionScale = 5\n")
+    pre_text, ini_text = pre.read_text(), ini.read_text()
+
+    engine.apply(run(engine))
+    o = cfgfile.ra_parse(pre.read_text())
+    assert o["video_shader"] == "crt.slangp" and o["input_overlay_enable"] == "true"
+    assert pre.read_text().startswith("# mine\n")
+    assert cfgfile.ini_get_section(ini.read_text(), "GPU") == {"ResolutionScale": "5"}
+    rec = engine.manifest.files[str(pre)]
+    assert not rec.created and Path(rec.backup).read_text() == pre_text
+
+    rep = engine.undo_all()
+    assert pre.read_text() == pre_text and ini.read_text() == ini_text
+    assert not rep.errors
+
+
+def test_reapply_is_idempotent(engine, home):
+    engine.apply(run(engine))
+    snap = snapshot(home / ".var")
+    counts = engine.apply(engine.plan())
+    assert counts["written"] == 0 and snapshot(home / ".var") == snap
+
+
+def test_undo_restores_everything(engine, home, roms):
+    roms_before = snapshot(roms)
+    tree_before = {p for p in snapshot(home) if not p.startswith(".local/share/bezel-builder")}
+    engine.apply(run(engine))
+    assert engine.manifest.files
+    rep = engine.undo_all()
+    assert not rep.errors and not engine.manifest.files
+    tree_after = {p for p in snapshot(home) if not p.startswith(".local/share/bezel-builder")}
+    assert tree_after == tree_before
+    assert snapshot(roms) == roms_before                       # ROMs never touched
+    assert not (home / ".var/app/org.libretro.RetroArch/config/retroarch/config/SwanStation").exists()
+
+
+def test_undo_keeps_user_edits_made_after_apply(engine, retroarch):
+    engine.apply(run(engine))
+    p = retroarch.overrides_dir / "Snes9x" / "Super Mario World (USA).cfg"
+    p.write_text(p.read_text() + 'video_shader = "my.slangp"\n')   # user edits our file later
+    engine.undo_all()
+    assert cfgfile.ra_parse(p.read_text()) == {"video_shader": "my.slangp"}
+
+
+def test_choice_none_removes_previous_files(engine, retroarch):
+    engine.apply(run(engine))
+    p = retroarch.overrides_dir / "Snes9x" / "Super Mario World (USA).cfg"
+    assert p.exists()
+    g = next(g for g in engine.games if g.title == "Super Mario World (USA)")
+    engine.set_choice(g, None, none=True)
+    plan = engine.plan()
+    assert str(p) in plan.stale
+    engine.apply(plan)
+    assert not p.exists()
+
+
+def test_exact_fit_mode(engine, retroarch):
+    engine.settings.fit_mode = "exact"
+    engine.settings.resolution = "4k"
+    engine.apply(run(engine))
+    o = ra_override(retroarch, "Snes9x", "Super Mario World (USA)")
+    assert o["aspect_ratio_index"] == "23"
+    assert (o["custom_viewport_x"], o["custom_viewport_width"]) == ("520", "2800")
+    assert "video_aspect_ratio" not in o
+
+
+def test_never_writes_outside_home(engine, tmp_path):
+    with pytest.raises(paths.UnsafePathError):
+        paths.ensure_in_home(tmp_path / "outside.cfg")
+    with pytest.raises(paths.UnsafePathError):
+        paths.ensure_in_home(Path("/etc/retroarch.cfg"))

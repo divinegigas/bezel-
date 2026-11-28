@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bezel-builder"
+version = "0.1.0"
+description = "Per-game bezels for RetroArch and DuckStation on Linux"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["rapidfuzz>=3.0", "Pillow>=10.0"]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.5"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+bezel-builder = "bezel_builder.cli:main"
+
+[project.gui-scripts]
+bezel-builder-gui = "bezel_builder.gui.app:main"
+
+[tool.setuptools.packages.find]
+include = ["bezel_builder*"]
+
+[tool.setuptools.package-data]
+bezel_builder = ["data/*", "data/index/*", "gui/assets/*", "_native/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
