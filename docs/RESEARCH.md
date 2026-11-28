@@ -231,3 +231,26 @@ This is **resolution-independent**, so DuckStation needs no per-resolution maths
 2. **Art style default:** Theme (`bezelproject-*`) or SA (`bezelprojectSA-*`). I'd default to Theme and show the SA image as a one-click alternative per game in the GUI.
 3. **libchdr inside the AppImage** (a small C build step in `build-appimage.sh`). The alternative is no CHD header reading, relying on DuckStation's cache plus filename lookup. I recommend bundling it.
 4. **Tech stack:** no pushback on Python + PySide6 + rapidfuzz + Pillow. For packaging I'd pick **python-appimage**, since it's pip-install into a manylinux Python and simpler than appimage-builder for a pure-wheel app. I'd also strip unused Qt modules to keep the AppImage around 120 MB.
+
+---
+
+## Addendum: RetroDECK (verified 2026-11-28)
+
+Sources: `RetroDECK/RetroDECK` (5f258d8: `net.retrodeck.retrodeck.yml`, `functions/global.sh`,
+`config/retrodeck/retrodeck.json`) and `RetroDECK/components` (fcd0d72: `retroarch/component_prepare.sh`,
+`retroarch/component_functions.sh`, `duckstation/component_prepare.sh`).
+
+- RetroDECK is one Flatpak (`net.retrodeck.retrodeck`) that bundles RetroArch, DuckStation, ES-DE and more.
+  Inside it `XDG_CONFIG_HOME` is `~/.var/app/net.retrodeck.retrodeck/config`, so:
+  - RetroArch config is `~/.var/app/net.retrodeck.retrodeck/config/retroarch/retroarch.cfg` (overrides in `config/`).
+  - DuckStation data root is `~/.var/app/net.retrodeck.retrodeck/config/duckstation/` (`settings.ini`, `gamesettings/`).
+- RetroDECK's own folder settings are in `config/retrodeck/retrodeck.json` → `paths.roms_path`, `paths.rd_home_path`
+  (older installs: `retrodeck.cfg` with `rdhome=` / `roms_folder=`). The ROM folder can be on an external drive
+  (`/run/media/...`). This is how Bezel Builder ties a ROM folder to its RetroDECK install.
+- `libretro_directory` / `libretro_info_path` are set to `/app/retrodeck/components/retroarch/rd_extras/cores`,
+  a path *inside* the Flatpak. On the host that's `<flatpak install>/app/net.retrodeck.retrodeck/current/active/files/...`
+  (`~/.local/share/flatpak` or `/var/lib/flatpak`). Bezel Builder translates `/app`, `/var/config`, `/var/data`.
+- Finish-args include `--filesystem=host`, so files Bezel Builder writes under the home folder (overlay images,
+  overlay .cfg) are readable by RetroDECK's RetroArch and DuckStation.
+- RetroDECK ships its own DuckStation build (`RetroDECK/Duckstation`, tag `preview`); whether that build has the
+  border-overlay feature is unverified. Older DuckStation builds simply ignore the `[BorderOverlay]` section.

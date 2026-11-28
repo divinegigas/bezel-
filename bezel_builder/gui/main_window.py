@@ -473,7 +473,9 @@ class MainWindow(QMainWindow):
         if e.retroarch:
             from ..writers.retroarch import installed_cores
             cores = installed_cores(e.retroarch)
-            kind = "Flatpak" if e.retroarch.flatpak else "native"
+            from ..paths import RETRODECK_ID
+            kind = ("RetroDECK" if RETRODECK_ID in str(e.retroarch.root)
+                    else "Flatpak" if e.retroarch.flatpak else "native")
             n = f" · {len(cores)} cores" if cores else ""
             items.append(("RetroArch", e.settings.enable_retroarch,
                           f"{kind}{n}" if e.settings.enable_retroarch else "off"))
@@ -481,7 +483,8 @@ class MainWindow(QMainWindow):
             items.append(("RetroArch", False, "not found"))
         if e.duckstation:
             items.append(("DuckStation", e.settings.enable_duckstation,
-                          e.duckstation.kind.capitalize() if e.settings.enable_duckstation else "off"))
+                          ("RetroDECK" if e.duckstation.kind == "retrodeck" else e.duckstation.kind.capitalize())
+                          if e.settings.enable_duckstation else "off"))
         else:
             items.append(("DuckStation", False, "not found"))
         self.emu_status.set(items)
@@ -539,7 +542,7 @@ class MainWindow(QMainWindow):
         if not eng.rom_root or not eng.rom_root.is_dir():
             self._show_empty("gamepad", "Welcome to Bezel Builder",
                              "Point it at your ROM folder to get started.\n"
-                             "EmuDeck keeps ROMs in ~/Emulation/roms.", "Choose ROM folder…",
+                             "EmuDeck keeps ROMs in ~/Emulation/roms; RetroDECK's folder is found automatically.", "Choose ROM folder…",
                              self.choose_rom_folder)
             return
 

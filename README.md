@@ -1,6 +1,8 @@
 # Bezel Builder
 
 Per-game bezels for **RetroArch** and **standalone DuckStation** on Linux (Fedora, Bazzite, SteamOS).
+Works with **EmuDeck** and **RetroDECK** installs (including ROMs on external drives) as well as standalone
+emulators: the emulators are located by working back from your ROM folder.
 It scans your ROM library, matches every game to a [Bezel Project](https://github.com/thebezelproject)
 bezel, and writes each emulator's own per-game config. It doesn't depend on any frontend: no EmuDeck
 or ES-DE files are modified, so it keeps working whichever frontend launches the game.

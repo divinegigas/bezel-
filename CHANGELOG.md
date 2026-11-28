@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.5
+
+- **RetroDECK support.** RetroArch and DuckStation are found by working back from your ROM folder: Bezel Builder
+  reads RetroDECK's own settings (`retrodeck.json`) to tie the ROM folder (also on external drives) to the
+  RetroDECK install, and uses the RetroArch and DuckStation bundled inside it, including its cores.
+- RetroDECK's ROM folder is detected automatically.
+- The sidebar shows "RetroDECK" as the source.
+
 ## 0.2.4
 
 - **Finds RetroArch and DuckStation much more reliably.** Besides the standard locations, it follows EmuDeck's
