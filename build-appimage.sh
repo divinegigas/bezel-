@@ -105,7 +105,7 @@ log "Smoke test"
 QT_QPA_PLATFORM=offscreen "$APPDIR/AppRun" --version
 QT_QPA_PLATFORM=offscreen "$APPDIR/AppRun" detect >/dev/null
 QT_QPA_PLATFORM=offscreen "$APPDIR/usr/bin/python$PYTHON_VERSION" -s -c \
-  "import PySide6.QtWidgets, bezel_builder.gui.main_window; from bezel_builder.identify import chd; assert chd.available(), 'libchdr missing'"
+  "import PySide6.QtWidgets, PySide6.QtSvg, bezel_builder.gui.main_window; from bezel_builder.identify import chd; assert chd.available(), 'libchdr missing'"
 
 # 7. Package
 log "Packaging"

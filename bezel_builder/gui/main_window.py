@@ -4,26 +4,27 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QPropertyAnimation, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
-                               QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSplitter,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+                               QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+                               QProgressBar, QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__
 from ..engine import Engine
-from . import theme
+from . import icons, theme
 from .detail import DetailPanel
-from .library import CardDelegate, GameFilter, GameModel, GameRole
+from .library import CardDelegate, CategoryRole, GameFilter, GameModel, GameRole, SystemDelegate
 from .settings_dialog import SettingsDialog
 from .workers import Task, ThumbnailLoader
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+COUNT_ROLE = Qt.UserRole + 1
 
 
 def dot_icon(color: str, size: int = 12) -> QIcon:
-    pm = QPixmap(size, size)
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
@@ -32,6 +33,139 @@ def dot_icon(color: str, size: int = 12) -> QIcon:
     p.drawEllipse(1, 1, size - 2, size - 2)
     p.end()
     return QIcon(pm)
+
+
+class Toast(QFrame):
+    """A small notification that slides in at the bottom-right and fades away."""
+
+    def __init__(self, parent: QWidget, scale: float):
+        super().__init__(parent)
+        self.setObjectName("Toast")
+        self.k = scale
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(int(14 * scale), int(12 * scale), int(10 * scale), int(12 * scale))
+        lay.setSpacing(int(10 * scale))
+        self.icon = QLabel()
+        lay.addWidget(self.icon, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(int(2 * scale))
+        self.title = QLabel()
+        self.title.setStyleSheet("font-weight: 700;")
+        self.body = QLabel()
+        self.body.setObjectName("Dim")
+        self.body.setWordWrap(True)
+        col.addWidget(self.title)
+        col.addWidget(self.body)
+        lay.addLayout(col, 1)
+        close = QPushButton()
+        close.setObjectName("Ghost")
+        close.setIcon(icons.icon("close", theme.TEXT_FAINT, 14))
+        close.clicked.connect(self.hide)
+        lay.addWidget(close, 0, Qt.AlignTop)
+        self.setFixedWidth(int(380 * scale))
+        self.effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.effect)
+        self.anim = QPropertyAnimation(self.effect, b"opacity", self)
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self._fade)
+        self.hide()
+
+    def show_message(self, title: str, body: str, kind: str = "ok", ms: int = 6000) -> None:
+        col = {"ok": theme.STATUS_COLORS["exact"], "warn": theme.STATUS_COLORS["fuzzy"],
+               "error": theme.DANGER, "info": theme.ACCENT_HOVER}[kind]
+        name = {"ok": "check", "warn": "info", "error": "info", "info": "info"}[kind]
+        self.icon.setPixmap(icons.pixmap(name, col, int(20 * self.k), 2.2))
+        self.title.setText(title)
+        self.body.setText(body)
+        self.body.setVisible(bool(body))
+        self.adjustSize()
+        self._place()
+        self.anim.stop()
+        self.effect.setOpacity(1.0)
+        self.show()
+        self.raise_()
+        self.timer.start(ms)
+
+    def _place(self) -> None:
+        par = self.parentWidget()
+        m = int(20 * self.k)
+        self.move(par.width() - self.width() - m, par.height() - self.height() - int(96 * self.k))
+
+    def _fade(self) -> None:
+        self.anim.setDuration(400)
+        self.anim.setStartValue(1.0)
+        self.anim.setEndValue(0.0)
+        self.anim.finished.connect(self.hide)
+        self.anim.start()
+
+
+class EmptyState(QWidget):
+    def __init__(self, scale: float):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.addStretch(2)
+        self.icon = QLabel()
+        self.icon.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.icon)
+        self.title = QLabel()
+        self.title.setObjectName("EmptyTitle")
+        self.title.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.title)
+        self.text = QLabel()
+        self.text.setObjectName("Dim")
+        self.text.setAlignment(Qt.AlignCenter)
+        self.text.setWordWrap(True)
+        lay.addWidget(self.text)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.button = QPushButton()
+        row.addWidget(self.button)
+        row.addStretch(1)
+        lay.addSpacing(int(8 * scale))
+        lay.addLayout(row)
+        lay.addStretch(3)
+        self.k = scale
+        self._slot = None
+
+    def set(self, icon: str, title: str, text: str, button: str, slot) -> None:
+        self.icon.setPixmap(icons.pixmap(icon, theme.TEXT_FAINT, int(48 * self.k), 1.4))
+        self.title.setText(title)
+        self.text.setText(text)
+        self.button.setText(button)
+        self.button.setVisible(bool(button))
+        if self._slot is not None:
+            self.button.clicked.disconnect(self._slot)
+        self._slot = slot
+        if slot is not None:
+            self.button.clicked.connect(slot)
+
+
+class EmulatorStatus(QPushButton):
+    """Sidebar card: is RetroArch / DuckStation found and how."""
+
+    def __init__(self, scale: float):
+        super().__init__()
+        self.setObjectName("EmuStatus")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Change paths in Settings")
+        self.k = scale
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(int(12 * scale), int(10 * scale), int(12 * scale), int(10 * scale))
+        lay.setSpacing(int(5 * scale))
+        self.rows = []
+        for _ in range(2):
+            lab = QLabel()
+            lab.setTextFormat(Qt.RichText)
+            lab.setAttribute(Qt.WA_TransparentForMouseEvents)
+            lay.addWidget(lab)
+            self.rows.append(lab)
+
+    def set(self, items: list[tuple[str, bool, str]]) -> None:
+        for lab, (name, ok, detail) in zip(self.rows, items):
+            col = theme.STATUS_COLORS["exact"] if ok else theme.TEXT_FAINT
+            lab.setText(f"<span style='color:{col}'>●</span>&nbsp; <b>{name}</b> "
+                        f"<span style='color:{theme.TEXT_FAINT}'>{detail}</span>")
+        self.setMinimumHeight(self.layout().sizeHint().height())
 
 
 class MainWindow(QMainWindow):
@@ -49,6 +183,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
         self.resize(int(1480 * min(self.k, 1.15)), int(900 * min(self.k, 1.15)))
         self._build()
+        self._update_emulators()
         QTimer.singleShot(0, self.load)
 
     # ================================================================ layout
@@ -66,32 +201,38 @@ class MainWindow(QMainWindow):
         # ---- sidebar
         side = QFrame()
         side.setObjectName("Sidebar")
-        side.setFixedWidth(int(250 * k))
+        side.setFixedWidth(int(256 * k))
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(int(16 * k), int(18 * k), int(12 * k), int(14 * k))
+        sl.setContentsMargins(int(14 * k), int(18 * k), int(14 * k), int(14 * k))
         sl.setSpacing(int(6 * k))
         brand = QHBoxLayout()
+        brand.setSpacing(int(10 * k))
         if (ASSETS / "icon.png").is_file():
             ic = QLabel()
-            ic.setPixmap(QPixmap(str(ASSETS / "icon.png")).scaled(int(36 * k), int(36 * k), Qt.KeepAspectRatio,
-                                                                    Qt.SmoothTransformation))
+            pm = QPixmap(str(ASSETS / "icon.png")).scaled(int(76 * k), int(76 * k), Qt.KeepAspectRatio,
+                                                          Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(2)
+            ic.setPixmap(pm)
             brand.addWidget(ic)
         tcol = QVBoxLayout()
         tcol.setSpacing(0)
         t = QLabel("Bezel Builder")
         t.setObjectName("AppTitle")
-        st = QLabel(f"v{__version__} · RetroArch + DuckStation")
+        st = QLabel(f"Per-game bezels · v{__version__}")
         st.setObjectName("AppSubtitle")
         tcol.addWidget(t)
         tcol.addWidget(st)
         brand.addLayout(tcol, 1)
         sl.addLayout(brand)
+        sl.addSpacing(int(6 * k))
 
         lab = QLabel("SYSTEMS")
         lab.setObjectName("SectionLabel")
         sl.addWidget(lab)
         self.system_list = QListWidget()
         self.system_list.setObjectName("SystemList")
+        self.system_list.setItemDelegate(SystemDelegate(k, self.system_list))
+        self.system_list.setMouseTracking(True)
         self.system_list.currentRowChanged.connect(self._system_changed)
         sl.addWidget(self.system_list, 1)
 
@@ -104,18 +245,28 @@ class MainWindow(QMainWindow):
             b.setObjectName("Chip")
             b.setCheckable(True)
             b.setChecked(True)
-            b.setIcon(dot_icon(theme.STATUS_COLORS[cat], int(12 * k)))
+            b.setIcon(dot_icon(theme.STATUS_COLORS[cat], int(11 * k)))
+            b.setToolTip({"exact": "File name or disc serial matches a bezel exactly, or you chose it",
+                          "normalized": "Same title, different region/revision tags",
+                          "fuzzy": "Similar title — worth a quick check",
+                          "fallback": "No game bezel; the console's bezel is used",
+                          "none": "No bezel at all"}[cat])
             b.toggled.connect(self._filters_changed)
             self.chips[cat] = b
             sl.addWidget(b)
-        self.low_only = QPushButton("Low confidence only")
+        self.low_only = QPushButton("Needs review only")
         self.low_only.setObjectName("Chip")
         self.low_only.setCheckable(True)
+        self.low_only.setIcon(icons.icon("info", theme.STATUS_COLORS["fuzzy"], int(14 * k)))
         self.low_only.setToolTip("Fuzzy, system-bezel and unmatched games, plus anything under the "
                                  "confidence threshold in Settings")
         self.low_only.toggled.connect(self._filters_changed)
-        sl.addSpacing(int(6 * k))
+        sl.addSpacing(int(4 * k))
         sl.addWidget(self.low_only)
+        sl.addSpacing(int(10 * k))
+        self.emu_status = EmulatorStatus(k)
+        self.emu_status.clicked.connect(self.open_settings)
+        sl.addWidget(self.emu_status)
         body.addWidget(side)
 
         # ---- centre: top bar + grid
@@ -124,27 +275,37 @@ class MainWindow(QMainWindow):
         cl.setContentsMargins(int(18 * k), int(14 * k), int(12 * k), 0)
         cl.setSpacing(int(10 * k))
         top = QHBoxLayout()
+        top.setSpacing(int(8 * k))
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search games…   (Ctrl+F)")
+        self.search.setObjectName("Search")
+        self.search.setPlaceholderText("Search games")
         self.search.setClearButtonEnabled(True)
+        self.search.addAction(icons.icon("search", theme.TEXT_FAINT), QLineEdit.LeadingPosition)
         self.search.textChanged.connect(lambda _: self._search_timer.start())
         self._search_timer = QTimer(self, singleShot=True, interval=180)
         self._search_timer.timeout.connect(self._filters_changed)
         top.addWidget(self.search, 1)
-        self.btn_rescan = QPushButton("Rescan")
+        self.btn_rescan = QPushButton(" Rescan")
+        self.btn_rescan.setIcon(icons.icon("refresh", theme.TEXT_DIM))
         self.btn_rescan.setToolTip("Scan the ROM folder again (F5)")
         self.btn_rescan.clicked.connect(self.load)
         top.addWidget(self.btn_rescan)
-        self.btn_settings = QPushButton("Settings")
+        self.btn_settings = QPushButton(" Settings")
+        self.btn_settings.setIcon(icons.icon("settings", theme.TEXT_DIM))
+        self.btn_settings.setToolTip("Settings (Ctrl+,)")
         self.btn_settings.clicked.connect(self.open_settings)
         top.addWidget(self.btn_settings)
-        self.btn_more = QPushButton("More")
+        self.btn_more = QPushButton()
+        self.btn_more.setObjectName("IconButton")
+        self.btn_more.setIcon(icons.icon("more", theme.TEXT_DIM))
+        self.btn_more.setToolTip("More")
         menu = QMenu(self.btn_more)
-        menu.addAction("Update bezel lists && PS1 database", self.update_data)
-        menu.addAction("Open data && backups folder", lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(self.engine.data_root))))
+        menu.addAction(icons.icon("download", theme.TEXT_DIM), "Update bezel lists && PS1 database",
+                       self.update_data)
+        menu.addAction(icons.icon("folder", theme.TEXT_DIM), "Open data && backups folder", lambda:
+                       QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.engine.data_root))))
         menu.addSeparator()
-        menu.addAction("About Bezel Builder", self.about)
+        menu.addAction(icons.icon("info", theme.TEXT_DIM), "About Bezel Builder", self.about)
         self.btn_more.setMenu(menu)
         top.addWidget(self.btn_more)
         cl.addLayout(top)
@@ -176,23 +337,7 @@ class MainWindow(QMainWindow):
         self._scroll_timer = QTimer(self, singleShot=True, interval=120)
         self._scroll_timer.timeout.connect(self._refresh_visible_thumbs)
         self.stack.addWidget(self.grid)
-
-        self.empty = QWidget()
-        el = QVBoxLayout(self.empty)
-        el.addStretch(1)
-        self.empty_label = QLabel("")
-        self.empty_label.setObjectName("EmptyState")
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setWordWrap(True)
-        el.addWidget(self.empty_label)
-        self.empty_btn = QPushButton("Choose ROM folder…")
-        self.empty_btn.clicked.connect(self.choose_rom_folder)
-        hb = QHBoxLayout()
-        hb.addStretch(1)
-        hb.addWidget(self.empty_btn)
-        hb.addStretch(1)
-        el.addLayout(hb)
-        el.addStretch(2)
+        self.empty = EmptyState(k)
         self.stack.addWidget(self.empty)
         cl.addWidget(self.stack, 1)
 
@@ -204,9 +349,10 @@ class MainWindow(QMainWindow):
         split.addWidget(self.detail)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
-        split.setSizes([int(900 * k), int(420 * k)])
+        split.setSizes([int(900 * k), int(430 * k)])
         split.setHandleWidth(1)
-        self.detail.setMinimumWidth(int(360 * k))
+        split.setChildrenCollapsible(False)
+        self.detail.setMinimumWidth(int(380 * k))
         body.addWidget(split, 1)
 
         # ---- bottom bar
@@ -215,29 +361,32 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(bottom)
         bl.setContentsMargins(int(18 * k), int(12 * k), int(18 * k), int(12 * k))
         bl.setSpacing(int(14 * k))
-        self.btn_undo = QPushButton("Undo all")
-        self.btn_undo.setObjectName("Danger")
-        self.btn_undo.setToolTip("Revert every file Bezel Builder has written (restores backups)")
-        self.btn_undo.clicked.connect(self.undo_all)
-        bl.addWidget(self.btn_undo)
         col = QVBoxLayout()
-        col.setSpacing(int(4 * k))
+        col.setSpacing(int(5 * k))
         self.status_label = QLabel("")
         self.status_label.setObjectName("Dim")
         col.addWidget(self.status_label)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(int(8 * k))
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
+        self.progress.hide()
         col.addWidget(self.progress)
         bl.addLayout(col, 1)
-        self.btn_apply = QPushButton("Apply bezels")
+        self.btn_undo = QPushButton(" Undo all")
+        self.btn_undo.setObjectName("Danger")
+        self.btn_undo.setIcon(icons.icon("undo", theme.DANGER, disabled=theme.TEXT_FAINT))
+        self.btn_undo.setToolTip("Revert every file Bezel Builder has written (restores your backups)")
+        self.btn_undo.clicked.connect(self.undo_all)
+        bl.addWidget(self.btn_undo)
+        self.btn_apply = QPushButton(" Apply bezels")
         self.btn_apply.setObjectName("Primary")
+        self.btn_apply.setIcon(icons.icon("sparkle", "#ffffff", int(18 * k), None))
         self.btn_apply.setToolTip("Write per-game configs for the games in view (Ctrl+Enter)")
         self.btn_apply.clicked.connect(self.apply)
         bl.addWidget(self.btn_apply)
         outer.addWidget(bottom)
+
+        self.toast = Toast(root, k)
 
         for seq, fn in ((QKeySequence.Find, lambda: self.search.setFocus()), ("F5", self.load),
                         ("Ctrl+Return", self.apply), ("Ctrl+,", self.open_settings)):
@@ -246,24 +395,63 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             self.addAction(a)
 
-    # ================================================================ loading
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if self.toast.isVisible():
+            self.toast._place()
+
+    # ================================================================ status
+    def _update_emulators(self) -> None:
+        e = self.engine
+        items = []
+        if e.retroarch:
+            from ..writers.retroarch import installed_cores
+            cores = installed_cores(e.retroarch)
+            kind = "Flatpak" if e.retroarch.flatpak else "native"
+            n = f" · {len(cores)} cores" if cores else ""
+            items.append(("RetroArch", e.settings.enable_retroarch,
+                          f"{kind}{n}" if e.settings.enable_retroarch else "off"))
+        else:
+            items.append(("RetroArch", False, "not found"))
+        if e.duckstation:
+            items.append(("DuckStation", e.settings.enable_duckstation,
+                          e.duckstation.kind.capitalize() if e.settings.enable_duckstation else "off"))
+        else:
+            items.append(("DuckStation", False, "not found"))
+        self.emu_status.set(items)
+
+    def _idle_status(self) -> None:
+        n = len(self.engine.manifest.files)
+        games = len({r.game for r in self.engine.manifest.files.values() if r.game})
+        if n:
+            self.status_label.setText(f"Bezels installed for {games} game{'s' if games != 1 else ''} "
+                                      f"({n} files). Everything can be undone.")
+        elif not self.engine.games:
+            self.status_label.setText("Choose your ROM folder to begin.")
+        else:
+            self.status_label.setText("Nothing applied yet. Review the matches, then press Apply.")
+        self.btn_undo.setEnabled(bool(n) and not self.busy)
+
+    # ================================================================ busy / progress
     def _set_busy(self, busy: bool, msg: str = "") -> None:
         self.busy = busy
         for b in (self.btn_apply, self.btn_undo, self.btn_rescan, self.btn_settings, self.btn_more):
             b.setEnabled(not busy)
+        self.progress.setVisible(busy)
         if busy:
             self.progress.setRange(0, 0)
             self.status_label.setText(msg)
         else:
-            self.progress.setRange(0, 1)
-            self.progress.setValue(1 if msg else 0)
-            self._update_undo()
+            self._idle_status()
+            self._update_summary()
 
     def _on_progress(self, done: int, total: int, msg: str) -> None:
         if total:
             self.progress.setRange(0, total)
             self.progress.setValue(done)
-        self.status_label.setText(f"{msg}  {done}/{total}" if total else msg)
+            self.status_label.setText(f"{msg}…  {done} of {total}")
+        else:
+            self.status_label.setText(msg)
 
     def _run(self, fn, done, msg: str) -> None:
         self._set_busy(True, msg)
@@ -275,68 +463,68 @@ class MainWindow(QMainWindow):
 
     def _failed(self, msg: str) -> None:
         self._set_busy(False)
-        self.status_label.setText("Something went wrong")
-        QMessageBox.critical(self, "Bezel Builder", msg)
+        self.toast.show_message("Something went wrong", msg, "error", 12000)
 
+    # ================================================================ loading
     def load(self) -> None:
         if self.busy:
             return
         eng = self.engine
         if not eng.rom_root or not eng.rom_root.is_dir():
-            self._show_empty("No ROM folder found.\nEmuDeck usually keeps ROMs in ~/Emulation/roms.")
+            self._show_empty("gamepad", "Welcome to Bezel Builder",
+                             "Point it at your ROM folder to get started.\n"
+                             "EmuDeck keeps ROMs in ~/Emulation/roms.", "Choose ROM folder…",
+                             self.choose_rom_folder)
             return
 
         def work(progress):
-            progress(0, 0, "Scanning ROM folder…")
+            progress(0, 0, "Scanning your ROM folder…")
             eng.scan()
             eng.identify(progress)
             eng.match_all(progress)
             return True
 
         self.thumbs.clear_queue()
-        self._run(work, self._loaded, "Scanning ROM folder…")
+        self._run(work, self._loaded, "Scanning your ROM folder…")
 
-    def _show_empty(self, msg: str) -> None:
-        self.empty_label.setText(msg)
+    def _show_empty(self, icon, title, text, button="", slot=None) -> None:
+        self.empty.set(icon, title, text, button, slot)
         self.stack.setCurrentWidget(self.empty)
-        self.model.reset([])
-        self.system_list.clear()
-        self.summary.setText("")
-        self.status_label.setText("")
-        self._update_undo()
+        if not self.engine.games:
+            self.model.reset([])
+            self.system_list.clear()
+            self.summary.setText("")
+        self._idle_status()
+        self.btn_apply.setEnabled(False)
 
     def _loaded(self, _res) -> None:
         self._set_busy(False)
         games = self.engine.games
         if not games:
-            self._show_empty(f"No games found in\n{self.engine.rom_root}")
+            self._show_empty("folder", "No games found",
+                             f"Nothing Bezel Builder recognises in\n{self.engine.rom_root}",
+                             "Choose another folder…", self.choose_rom_folder)
             return
         self.stack.setCurrentWidget(self.grid)
         self.model.reset(games)
         self._fill_systems()
         self._filters_changed()
-        self.status_label.setText(f"Ready · {self._paths_summary()}")
         if self.proxy.rowCount():
             self.grid.setCurrentIndex(self.proxy.index(0, 0))
-
-    def _paths_summary(self) -> str:
-        e = self.engine
-        parts = []
-        parts.append("RetroArch ✓" if e.retroarch and e.settings.enable_retroarch else "RetroArch ✗")
-        parts.append("DuckStation ✓" if e.duckstation and e.settings.enable_duckstation else "DuckStation ✗")
-        return " · ".join(parts)
 
     def _fill_systems(self) -> None:
         self.system_list.blockSignals(True)
         self.system_list.clear()
         counts = Counter(g.system.key for g in self.engine.games)
         names = {g.system.key: g.system.name for g in self.engine.games}
-        it = QListWidgetItem(f"All systems   {sum(counts.values())}")
+        it = QListWidgetItem("All systems")
         it.setData(Qt.UserRole, None)
+        it.setData(COUNT_ROLE, sum(counts.values()))
         self.system_list.addItem(it)
         for key in dict.fromkeys(g.system.key for g in self.engine.games):
-            it = QListWidgetItem(f"{names[key]}   {counts[key]}")
+            it = QListWidgetItem(names[key])
             it.setData(Qt.UserRole, key)
+            it.setData(COUNT_ROLE, counts[key])
             it.setToolTip(names[key])
             self.system_list.addItem(it)
         self.system_list.setCurrentRow(0)
@@ -347,27 +535,69 @@ class MainWindow(QMainWindow):
         it = self.system_list.item(row)
         key = it.data(Qt.UserRole) if it else None
         self.proxy.set(systems=None if key is None else {key})
-        self._update_summary()
+        self._after_filter()
 
     def _filters_changed(self, *_):
         self.proxy.set(categories={c for c, b in self.chips.items() if b.isChecked()},
                        low_only=self.low_only.isChecked(), text=self.search.text().strip(),
                        low_threshold=self.engine.settings.low_confidence_below)
+        self._after_filter()
+
+    def _after_filter(self) -> None:
         self._update_summary()
+        if not self.engine.games:
+            return
+        if self.proxy.rowCount():
+            if self.stack.currentWidget() is not self.grid:
+                self.stack.setCurrentWidget(self.grid)
+        else:
+            self._show_empty("search", "No games match", "Try another search, system or status filter.",
+                             "Clear filters", self.clear_filters)
+
+    def clear_filters(self) -> None:
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        for b in self.chips.values():
+            b.blockSignals(True)
+            b.setChecked(True)
+            b.blockSignals(False)
+        self.low_only.blockSignals(True)
+        self.low_only.setChecked(False)
+        self.low_only.blockSignals(False)
+        self.system_list.setCurrentRow(0)
+        self._filters_changed()
 
     def _visible_games(self):
         return [self.proxy.index(r, 0).data(GameRole) for r in range(self.proxy.rowCount())]
 
     def _update_summary(self) -> None:
+        eng = self.engine
+        # chip counts follow the system + search filters (not the status filters themselves)
+        scope = [g for g in eng.games
+                 if (self.proxy.systems is None or g.system.key in self.proxy.systems)]
+        text = self.search.text().strip().lower()
+        if text:
+            scope = [g for g in scope if all(t in f"{g.display_title} {g.path.name}".lower() for t in text.split())]
+        cats = Counter(eng.matches[g.key].category for g in scope if g.key in eng.matches)
+        for cat, b in self.chips.items():
+            b.setText(f"{theme.STATUS_LABELS[cat]}   {cats[cat]}")
         games = self._visible_games()
-        c = Counter(self.engine.matches[g.key].category for g in games if g.key in self.engine.matches)
-        parts = [f"<b style='color:{theme.TEXT}'>{len(games)}</b> games in view"]
-        for cat, label in theme.STATUS_LABELS.items():
-            if c[cat]:
-                parts.append(f"<span style='color:{theme.STATUS_COLORS[cat]}'>●</span> {c[cat]} {label.lower()}")
-        self.summary.setText("   ".join(parts))
-        n = len([g for g in games if self.engine.matches.get(g.key) and self.engine.matches[g.key].entry])
-        self.btn_apply.setText(f"Apply {n} bezel{'s' if n != 1 else ''}" if n else "Apply bezels")
+        ready = [g for g in games if eng.matches.get(g.key) and eng.matches[g.key].entry]
+        review = sum(1 for g in scope if eng.matches.get(g.key) and
+                     (eng.matches[g.key].category in ("fuzzy", "fallback", "none") or
+                      eng.matches[g.key].score < eng.settings.low_confidence_below))
+        applied = self.model.applied_keys()
+        n_applied = sum(1 for g in games if g.key in applied)
+        parts = [f"<b style='color:{theme.TEXT}'>{len(games)}</b> games shown",
+                 f"<b style='color:{theme.TEXT}'>{len(ready)}</b> with a bezel"]
+        if n_applied:
+            parts.append(f"<span style='color:{theme.STATUS_COLORS['exact']}'>✓ {n_applied} applied</span>")
+        if review:
+            parts.append(f"<span style='color:{theme.STATUS_COLORS['fuzzy']}'>{review} worth a look</span>")
+        self.summary.setText("  ·  ".join(parts))
+        n = len(ready)
+        self.btn_apply.setText(f" Apply {n} bezel{'s' if n != 1 else ''}" if n else " Apply bezels")
         self.btn_apply.setEnabled(bool(n) and not self.busy)
 
     def _current_changed(self, cur, _prev) -> None:
@@ -376,6 +606,8 @@ class MainWindow(QMainWindow):
     def _choice_changed(self, key: str) -> None:
         self.model.refresh_game(key)
         self._update_summary()
+        self.toast.show_message("Choice saved", "It will be written the next time you press Apply.", "info",
+                                3500)
 
     def _refresh_visible_thumbs(self) -> None:
         self.thumbs.clear_queue()
@@ -407,22 +639,27 @@ class MainWindow(QMainWindow):
         ds = sum(1 for op in todo if op.kind == "ini")
         backups = status["backup+merge"] + status["backup+overwrite"]
         if not todo and not plan.stale:
-            QMessageBox.information(self, "Bezel Builder", "Everything is already up to date.")
+            self.toast.show_message("Already up to date", "Every bezel in view is already applied.", "ok")
             return
         games = len({op.game for op in todo if op.kind in ("ra-cfg", "ini")}) or len({op.game for op in todo})
-        text = (f"<b>Write bezels for {games} game{'s' if games != 1 else ''}?</b><br><br>"
-                f"RetroArch overrides: {ra}<br>DuckStation game settings: {ds}<br>"
-                f"Bezel images: {sum(1 for op in todo if op.kind == 'image')}<br>")
+        rows = [f"RetroArch game overrides: <b>{ra}</b>", f"DuckStation game settings: <b>{ds}</b>",
+                f"Bezel images installed: <b>{sum(1 for op in todo if op.kind == 'image')}</b>"]
+        text = (f"<p style='font-size:15px'><b>Apply bezels to {games} game{'s' if games != 1 else ''}?</b></p>"
+                + "<br>".join(rows))
+        notes = []
         if backups:
-            text += f"<br>{backups} existing file(s) will be backed up and merged (your other settings are kept)."
+            notes.append(f"{backups} existing config file(s) will be backed up first; your other settings in them "
+                         "are kept.")
         if plan.stale:
-            text += f"<br>{len(plan.stale)} earlier file(s) will be reverted."
+            notes.append(f"{len(plan.stale)} earlier file(s) will be reverted.")
         if plan.skipped:
             reasons = Counter(plan.skipped.values())
-            text += "<br>Skipped: " + "; ".join(f"{n} × {why}" for why, n in reasons.most_common(4))
-        text += "<br><br>Everything can be reverted with <i>Undo all</i>."
+            notes.append("Skipped: " + "; ".join(f"{n} × {why}" for why, n in reasons.most_common(3)) + ".")
+        notes.append("You can undo all of this at any time.")
+        text += "<p style='color:%s'>%s</p>" % (theme.TEXT_DIM, "<br>".join(notes))
         box = QMessageBox(self)
         box.setWindowTitle("Apply bezels")
+        box.setIconPixmap(icons.pixmap("sparkle", theme.ACCENT_HOVER, int(40 * self.k), 1.6))
         box.setTextFormat(Qt.RichText)
         box.setText(text)
         details = [f"{eng.op_status(op):16} {op.path}" for op in todo[:400]]
@@ -430,7 +667,10 @@ class MainWindow(QMainWindow):
             details = ["Warnings:"] + [f"  {w}" for w in plan.warnings[:50]] + [""] + details
         box.setDetailedText("\n".join(details))
         box.setStandardButtons(QMessageBox.Cancel)
-        go = box.addButton("Apply", QMessageBox.AcceptRole)
+        go = box.addButton("  Apply  ", QMessageBox.AcceptRole)
+        go.setObjectName("Primary")
+        go.style().unpolish(go)
+        go.style().polish(go)
         box.setDefaultButton(go)
         box.exec()
         if box.clickedButton() is not go:
@@ -438,19 +678,20 @@ class MainWindow(QMainWindow):
         self._run(lambda p: eng.apply(plan, p), self._applied, "Writing…")
 
     def _applied(self, counts) -> None:
-        self._set_busy(False, "done")
+        self.model.refresh_all()
+        self._set_busy(False)
         errs = getattr(self.engine, "last_errors", [])
-        self.status_label.setText(
-            f"Applied: {counts['written']} files written, {counts['unchanged']} unchanged"
-            + (f", {counts['removed']} reverted" if counts["removed"] else "")
-            + (f", {counts['errors']} errors" if counts["errors"] else ""))
+        body = f"{counts['written']} files written"
+        if counts["unchanged"]:
+            body += f", {counts['unchanged']} already up to date"
+        if counts["removed"]:
+            body += f", {counts['removed']} reverted"
+        body += ". Launch a game to see it."
         if errs:
-            QMessageBox.warning(self, "Some files could not be written", "\n".join(errs[:30]))
-
-    def _update_undo(self) -> None:
-        n = len(self.engine.manifest.files)
-        self.btn_undo.setEnabled(bool(n) and not self.busy)
-        self.btn_undo.setText(f"Undo all ({n})" if n else "Undo all")
+            self.toast.show_message(f"Applied with {len(errs)} error(s)", body + "\n" + "\n".join(errs[:3]), "warn",
+                                    12000)
+        else:
+            self.toast.show_message("Bezels applied", body, "ok")
 
     def undo_all(self) -> None:
         n = len(self.engine.manifest.files)
@@ -472,10 +713,14 @@ class MainWindow(QMainWindow):
         self._run(work, self._undone, "Reverting…")
 
     def _undone(self, rep) -> None:
-        self._set_busy(False, "done")
-        self.status_label.setText("Undo complete: " + rep.summary())
+        self.model.refresh_all()
+        self._set_busy(False)
         if rep.errors:
-            QMessageBox.warning(self, "Undo", "\n".join(rep.errors[:30]))
+            self.toast.show_message("Undo finished with errors", "\n".join(rep.errors[:3]), "warn", 12000)
+        else:
+            self.toast.show_message("Everything reverted",
+                                    f"{len(rep.deleted)} files removed, {len(rep.restored)} restored from backup.",
+                                    "ok")
 
     def choose_rom_folder(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Choose your ROM folder", str(Path.home()))
@@ -493,17 +738,19 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(s, self.engine, self._screen_res(), present, self)
         if not dlg.exec():
             return
-        before = (s.rom_root, s.retroarch_root, s.duckstation_root, s.style, s.fallback, s.min_fuzzy_score,
-                  tuple(s.disabled_systems), s.large_text, s.enable_retroarch, s.enable_duckstation)
+
+        def snap():
+            return (s.rom_root, s.retroarch_root, s.duckstation_root, s.style, s.fallback, s.min_fuzzy_score,
+                    tuple(s.disabled_systems), s.large_text, s.enable_retroarch, s.enable_duckstation)
+        before = snap()
         dlg.apply_to(s)
         s.save()
-        after = (s.rom_root, s.retroarch_root, s.duckstation_root, s.style, s.fallback, s.min_fuzzy_score,
-                 tuple(s.disabled_systems), s.large_text, s.enable_retroarch, s.enable_duckstation)
-        if before != after:
+        if before != snap():
             self.rebuild_requested.emit()   # new engine + window with the new settings
         else:
             self._filters_changed()
             self.detail.show_game(self.detail.game)
+            self.toast.show_message("Settings saved", "", "ok", 2500)
 
     def update_data(self) -> None:
         if self.busy:
@@ -516,7 +763,7 @@ class MainWindow(QMainWindow):
             errors, n = [], 0
             jobs = [(sid, s) for sid in eng.sources for s in systems]
             for i, (sid, sysname) in enumerate(jobs):
-                progress(i, len(jobs), f"Updating bezel list {sysname}")
+                progress(i, len(jobs), f"Updating bezel list for {sysname}")
                 src = eng.sources[sid]
                 if hasattr(src, "refresh"):
                     try:
@@ -524,7 +771,7 @@ class MainWindow(QMainWindow):
                         n += 1
                     except Exception as e:  # noqa: BLE001
                         errors.append(f"{sysname} ({sid}): {e}")
-            progress(len(jobs), len(jobs), "Updating PS1 game database")
+            progress(len(jobs), len(jobs), "Updating the PS1 game database")
             try:
                 eng._gamedb = gamedb.update(eng.cache_root / "duckstation")
                 eng._gamedb_tried = True
@@ -535,11 +782,13 @@ class MainWindow(QMainWindow):
 
         def done(res):
             n, errors = res
-            self._set_busy(False, "done")
-            self.status_label.setText(f"Updated {n} bezel lists" + (f", {len(errors)} failed" if errors else ""))
+            self._set_busy(False)
             if errors:
-                QMessageBox.warning(self, "Update", "Some updates failed (the bundled lists are still used):\n\n"
-                                    + "\n".join(errors[:20]))
+                self.toast.show_message(f"Updated {n} bezel lists, {len(errors)} failed",
+                                        "The lists bundled with the app are still used.\n" + "\n".join(errors[:3]),
+                                        "warn", 12000)
+            else:
+                self.toast.show_message("Up to date", f"Refreshed {n} bezel lists and the PS1 database.", "ok")
             self.load()
 
         self._run(work, done, "Updating…")

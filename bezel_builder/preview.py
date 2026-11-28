@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from . import geometry
 
@@ -71,19 +71,67 @@ def composite(bezel_png: Path | None, hole: geometry.Hole | None, fit: str = "ad
     return out.convert("RGB")
 
 
-def thumbnail(bezel_png: Path, size: tuple[int, int] = (400, 225)) -> Image.Image:
-    """Card thumbnail: the bezel over a dark, softly lit 'screen'."""
+def _edge_color(im: Image.Image, box) -> tuple[int, int, int]:
+    """The most vibrant colour in a region of an RGBA image (top saturation x brightness pixels),
+    or a deep indigo when the art there is colourless."""
+    import colorsys
+    raw = im.crop(box).resize((32, 32), Image.BOX).convert("RGBA").tobytes()
+    scored = []
+    for i in range(0, len(raw), 4):
+        r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+        if a < 128:
+            continue
+        h, sat, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        scored.append((sat * v, r, g, b))
+    if not scored:
+        return (52, 40, 120)
+    scored.sort(reverse=True)
+    top = scored[: max(1, len(scored) // 8)]
+    if top[0][0] < 0.12:
+        return (52, 40, 120)
+    n = len(top)
+    return (sum(t[1] for t in top) // n, sum(t[2] for t in top) // n, sum(t[3] for t in top) // n)
+
+
+def ambient_screen(size: tuple[int, int], left: tuple[int, int, int], right: tuple[int, int, int],
+                   tint: float = 0.25) -> Image.Image:
+    """A CRT 'screen at rest': dark glass with a hint of the bezel's own colours, scanlines,
+    a soft reflection and a vignette."""
     w, h = size
-    bg = Image.new("RGB", size, (10, 12, 16))
-    glow = Image.new("RGB", size, (10, 12, 16))
-    d = ImageDraw.Draw(glow)
-    d.ellipse([w * 0.25, h * 0.2, w * 0.75, h * 0.8], fill=(38, 34, 70))
-    bg = glow.filter(ImageFilter.GaussianBlur(radius=w / 10))
+    base_top, base_bot = (30, 32, 60), (10, 11, 22)
+    grad = Image.new("RGB", (1, 2))
+    grad.putpixel((0, 0), base_top)
+    grad.putpixel((0, 1), base_bot)
+    im = grad.resize((w, h), Image.BILINEAR)
+    side = Image.new("RGB", (2, 1))
+    side.putpixel((0, 0), left)
+    side.putpixel((1, 0), right)
+    side = ImageEnhance.Brightness(ImageEnhance.Color(side.resize((w, h), Image.BILINEAR)).enhance(1.5)).enhance(0.55)
+    im = Image.blend(im, side, tint)
+    sheen = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(sheen).polygon([(0, 0), (w * 0.55, 0), (w * 0.18, h * 0.8), (0, h * 0.8)], fill=30)
+    sheen = sheen.filter(ImageFilter.GaussianBlur(radius=max(6, w // 10)))
+    im = Image.composite(Image.new("RGB", (w, h), (225, 232, 255)), im, sheen)
+    d = ImageDraw.Draw(im, "RGBA")
+    for y in range(0, h, 3):
+        d.line([(0, y), (w, y)], fill=(0, 0, 0, 50))
+    vig = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(vig).ellipse([-w * 0.2, -h * 0.3, w * 1.2, h * 1.3], fill=255)
+    vig = vig.filter(ImageFilter.GaussianBlur(radius=max(4, w // 7)))
+    return Image.composite(im, Image.new("RGB", (w, h), (3, 4, 7)), vig)
+
+
+def thumbnail(bezel_png: Path, size: tuple[int, int] = (400, 225)) -> Image.Image:
+    """Card thumbnail: the bezel framing an 'ambient' screen tinted from its own artwork."""
+    w, h = size
     with Image.open(bezel_png) as b:
         b = b.convert("RGBA")
         b.thumbnail(size, Image.LANCZOS)
-        layer = Image.new("RGBA", size, (0, 0, 0, 0))
-        layer.paste(b, ((w - b.width) // 2, (h - b.height) // 2))
-    out = bg.convert("RGBA")
+    bw, bh = b.size
+    left = _edge_color(b, (0, 0, max(1, bw // 7), bh))
+    right = _edge_color(b, (bw - max(1, bw // 7), 0, bw, bh))
+    out = ambient_screen(size, left, right).convert("RGBA")
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    layer.paste(b, ((w - bw) // 2, (h - bh) // 2))
     out.alpha_composite(layer)
     return out.convert("RGB")

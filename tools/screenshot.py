@@ -29,9 +29,12 @@ def main() -> int:
     ap.add_argument("--size", default="1600x960")
     ap.add_argument("--filter-low", action="store_true")
     ap.add_argument("--name", default="main")
+    ap.add_argument("--alt", type=int, default=-1, help="preview this alternative in the detail panel")
+    ap.add_argument("--search", default="")
     a = ap.parse_args()
     s = Settings.load()
     s.large_text = a.large
+    s.resolution = "1080p"      # offscreen platform reports a 4:3 800x600 "screen"
     s.save()
     app = App(["x"])
     win = app.open()
@@ -49,8 +52,13 @@ def main() -> int:
             tick.selected = True
             if a.filter_low:
                 win.low_only.setChecked(True)
+            if a.search:
+                win.search.setText(a.search)
+                win._filters_changed()
             idx = win.proxy.index(min(a.select, win.proxy.rowCount() - 1), 0)
             win.grid.setCurrentIndex(idx)
+            if a.alt >= 0:
+                QTimer.singleShot(800, lambda: win.detail.alts.setCurrentRow(a.alt))
             tick.t0 = time.time()
             return
         pending = len(win.thumbs._pending)

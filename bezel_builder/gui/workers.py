@@ -42,13 +42,25 @@ class Task(QRunnable):
 
     @Slot()
     def run(self) -> None:
+        def progress(d, t, m):
+            try:
+                self.signals.progress.emit(d, t, m)
+            except RuntimeError:      # receiver gone (window closed while working)
+                pass
         try:
-            res = self.fn(lambda d, t, m: self.signals.progress.emit(d, t, m))
+            res = self.fn(progress)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            self.signals.failed.emit(f"{type(e).__name__}: {e}")
+            self._emit(self.signals.failed, f"{type(e).__name__}: {e}")
             return
-        self.signals.finished.emit(res)
+        self._emit(self.signals.finished, res)
+
+    @staticmethod
+    def _emit(signal, value) -> None:
+        try:
+            signal.emit(value)
+        except RuntimeError:          # the window that wanted this result has been closed
+            pass
 
 
 class ThumbSignals(QObject):
@@ -98,7 +110,7 @@ class ThumbnailLoader:
         self.signals.failed.connect(self.failed.add)
 
     def thumb_path(self, entry: BezelEntry, size) -> Path:
-        h = hashlib.sha1(f"{entry.key}|{entry.blob}|{size}".encode()).hexdigest()[:20]
+        h = hashlib.sha1(f"v2|{entry.key}|{entry.blob}|{size}".encode()).hexdigest()[:20]
         return self.engine.cache_root / "thumbs" / f"{h}.jpg"
 
     def _store(self, key: str, img: QImage) -> None:

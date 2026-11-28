@@ -93,3 +93,49 @@ def test_large_text_builds(qapp, engine):
     assert w.delegate.card_size().width() > 300
     w.close()
     theme.apply(qapp, False)
+
+
+def test_empty_filter_state_and_clear(qapp, window):
+    w = window
+    w.search.setText("no such game zzzz")
+    w._filters_changed()
+    assert w.proxy.rowCount() == 0 and w.stack.currentWidget() is w.empty
+    w.empty.button.click()
+    assert w.search.text() == "" and w.proxy.rowCount() == 15 and w.stack.currentWidget() is w.grid
+
+
+def test_chip_counts(qapp, window):
+    w = window
+    exact = sum(1 for m in w.engine.matches.values() if m.category == "exact")
+    assert w.chips["exact"].text().split()[-1] == str(exact)
+
+
+def test_preview_first_then_confirm(qapp, window):
+    from bezel_builder.gui.detail import ENTRY_ROLE
+    w = window
+    g = next(g for g in w.engine.games if g.title == "Crash Bandicoot (USA)")
+    row = next(r for r in range(w.proxy.rowCount()) if w.proxy.index(r, 0).data(GameRole).key == g.key)
+    w.grid.setCurrentIndex(w.proxy.index(row, 0))
+    before = w.engine.matches[g.key].entry
+    alt_row = next(i for i in range(1, w.detail.alts.count()) if w.detail.alts.item(i).data(ENTRY_ROLE))
+    w.detail.alts.setCurrentRow(alt_row)
+    assert w.detail.action_bar.isVisibleTo(w.detail)            # previewing, not applied
+    assert w.engine.matches[g.key].entry == before and g.key not in w.engine.settings.choices
+    w.detail._cancel_preview()
+    assert not w.detail.action_bar.isVisibleTo(w.detail)
+    w.detail.alts.setCurrentRow(alt_row)
+    w.detail._use_selected()
+    assert w.engine.matches[g.key].status == "manual"
+    assert not w.detail.action_bar.isVisibleTo(w.detail)
+
+
+def test_applied_badge_after_apply(qapp, window):
+    from bezel_builder.gui.library import AppliedRole
+    w = window
+    w.engine.apply(w.engine.plan())
+    w.model.refresh_all()
+    applied = [w.proxy.index(r, 0).data(AppliedRole) for r in range(w.proxy.rowCount())]
+    assert any(applied) and not all(applied)                     # GBA game: no core, never applied
+    w.engine.undo_all()
+    w.model.refresh_all()
+    assert not any(w.proxy.index(r, 0).data(AppliedRole) for r in range(w.proxy.rowCount()))

@@ -1,7 +1,7 @@
 """Library grid: list model, filtering proxy and the card delegate."""
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QRectF, QSize, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRect, QRectF, QSize, QSortFilterProxyModel, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
@@ -13,6 +13,7 @@ CategoryRole = Qt.UserRole + 3
 SystemRole = Qt.UserRole + 4
 ScoreRole = Qt.UserRole + 5
 KeyRole = Qt.UserRole + 6
+AppliedRole = Qt.UserRole + 7
 
 
 class GameModel(QAbstractListModel):
@@ -29,6 +30,7 @@ class GameModel(QAbstractListModel):
         self.beginResetModel()
         self.games = list(games)
         self._row = {g.key: i for i, g in enumerate(self.games)}
+        self._applied = self.applied_keys()
         self._reindex()
         self.endResetModel()
 
@@ -46,7 +48,12 @@ class GameModel(QAbstractListModel):
             idx = self.index(r)
             self.dataChanged.emit(idx, idx)
 
+    def applied_keys(self) -> set[str]:
+        """Games with configs currently written (from the manifest)."""
+        return {r.game for r in self.engine.manifest.files.values() if r.kind in ("ra-cfg", "ini")}
+
     def refresh_all(self) -> None:
+        self._applied = self.applied_keys()
         self._reindex()
         if self.games:
             self.dataChanged.emit(self.index(0), self.index(len(self.games) - 1))
@@ -78,6 +85,8 @@ class GameModel(QAbstractListModel):
             return g.system.key
         if role == KeyRole:
             return g.key
+        if role == AppliedRole:
+            return g.key in getattr(self, "_applied", set())
         if role == Qt.DecorationRole:
             return self.thumbs.get(m.entry) if m and m.entry else None
         if role == Qt.ToolTipRole:
@@ -159,8 +168,18 @@ class CardDelegate(QStyledItemDelegate):
 
         path = QPainterPath()
         path.addRoundedRect(QRectF(r), 12 * k, 12 * k)
+        if selected:  # soft accent glow
+            for i, a in ((6, 18), (4, 30), (2, 50)):
+                glow = QPainterPath()
+                glow.addRoundedRect(QRectF(r).adjusted(-i * k / 2, -i * k / 2, i * k / 2, i * k / 2),
+                                    (12 + i / 2) * k, (12 + i / 2) * k)
+                c = QColor(theme.ACCENT)
+                c.setAlpha(a)
+                p.setPen(QPen(c, 1.5))
+                p.drawPath(glow)
         p.fillPath(path, QColor(theme.SURFACE_2 if (hover or selected) else theme.SURFACE))
-        p.setPen(QPen(QColor(theme.ACCENT) if selected else QColor(theme.BORDER), 2 if selected else 1))
+        border = theme.ACCENT if selected else ("#3a4656" if hover else theme.BORDER)
+        p.setPen(QPen(QColor(border), 1.6 if selected else 1))
         p.drawPath(path)
 
         # thumbnail area (16:9)
@@ -207,6 +226,17 @@ class CardDelegate(QStyledItemDelegate):
         p.setFont(f)
         p.drawText(pr.adjusted(17 * k, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, label)
 
+        # applied badge (top-right)
+        if index.data(AppliedRole):
+            d = 22 * k
+            cr = QRectF(tr.right() - d - 6 * k, tr.y() + 6 * k, d, d)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(10, 12, 16, 215))
+            p.drawEllipse(cr)
+            p.setPen(QPen(QColor(theme.STATUS_COLORS["exact"]), 2.2 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            c = cr.center()
+            p.drawPolyline([c + QPointF(-5 * k, 0.5 * k), c + QPointF(-1.5 * k, 4 * k), c + QPointF(5 * k, -3.5 * k)])
+
         # title + subtitle
         g = index.data(GameRole)
         tf = QFont(option.font)
@@ -234,4 +264,52 @@ class CardDelegate(QStyledItemDelegate):
         p.setPen(Qt.NoPen)
         p.setBrush(col)
         p.drawRoundedRect(QRectF(r.x() + 1, r.y() + 14 * k, 3 * k, r.height() - 28 * k), 1.5 * k, 1.5 * k)
+        p.restore()
+
+
+class SystemDelegate(QStyledItemDelegate):
+    """Sidebar system row: name on the left, count badge on the right."""
+
+    def __init__(self, scale: float = 1.0, parent=None):
+        super().__init__(parent)
+        self.k = scale
+
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(100, int(QFontMetrics(option.font).height() + 16 * self.k))
+
+    def paint(self, p: QPainter, option, index) -> None:
+        k = self.k
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(option.rect).adjusted(0, 1, -2, -1)
+        sel = bool(option.state & QStyle.State_Selected)
+        hov = bool(option.state & QStyle.State_MouseOver)
+        if sel or hov:
+            path = QPainterPath()
+            path.addRoundedRect(r, 8 * k, 8 * k)
+            p.fillPath(path, QColor(theme.SURFACE_3 if sel else theme.SURFACE_2))
+        if sel:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawRoundedRect(QRectF(r.x(), r.y() + 8 * k, 3 * k, r.height() - 16 * k), 1.5 * k, 1.5 * k)
+        count = str(index.data(Qt.UserRole + 1) or "")
+        f = QFont(option.font)
+        f.setPointSizeF(option.font.pointSizeF() * 0.82)
+        f.setBold(True)
+        fm = QFontMetrics(f)
+        bw = fm.horizontalAdvance(count) + 14 * k
+        bh = fm.height() + 2 * k
+        br = QRectF(r.right() - bw - 8 * k, r.center().y() - bh / 2, bw, bh)
+        if count:
+            bp = QPainterPath()
+            bp.addRoundedRect(br, bh / 2, bh / 2)
+            p.fillPath(bp, QColor(theme.BG if sel else theme.SURFACE_3))
+            p.setFont(f)
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(br, Qt.AlignCenter, count)
+        p.setFont(option.font)
+        p.setPen(QColor(theme.TEXT if sel else theme.TEXT_DIM))
+        tr = QRectF(r.x() + 12 * k, r.y(), br.x() - r.x() - 18 * k, r.height())
+        p.drawText(tr, Qt.AlignVCenter | Qt.AlignLeft,
+                   QFontMetrics(option.font).elidedText(index.data(Qt.DisplayRole), Qt.ElideRight, int(tr.width())))
         p.restore()

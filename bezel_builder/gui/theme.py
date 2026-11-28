@@ -51,11 +51,20 @@ def apply(app: QApplication, large_text: bool = False) -> None:
     f.setFamilies(["Inter", "Cantarell", "Noto Sans", "DejaVu Sans", "Sans Serif"])
     f.setPointSizeF(base_point_size(large_text))
     app.setFont(f)
-    app.setStyleSheet(stylesheet(large_text))
+    from .. import paths
+    from . import icons
+    try:
+        files = icons.write_svg_files(paths.cache_dir() / "ui")
+    except OSError:
+        files = {}
+    app.setStyleSheet(stylesheet(large_text, files))
 
 
-def stylesheet(large: bool) -> str:
+def stylesheet(large: bool, files: dict | None = None) -> str:
     k = 1.35 if large else 1.0
+    files = files or {}
+    check_img = f"image: url({files['check']});" if "check" in files else ""
+    arrow_img = f"image: url({files['chevron']});" if "chevron" in files else ""
 
     def px(v: float) -> str:
         return f"{round(v * k)}px"
@@ -81,7 +90,8 @@ def stylesheet(large: bool) -> str:
         padding: {px(7)} {px(11)}; selection-background-color: {ACCENT};
     }}
     QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {ACCENT}; }}
-    QComboBox::drop-down {{ border: none; width: {px(24)}; }}
+    QComboBox::drop-down {{ border: none; width: {px(28)}; }}
+    QComboBox::down-arrow {{ {arrow_img} width: {px(14)}; height: {px(14)}; }}
     QComboBox QAbstractItemView {{ background: {SURFACE_2}; border: 1px solid {BORDER};
         selection-background-color: {SURFACE_3}; outline: none; }}
 
@@ -101,6 +111,7 @@ def stylesheet(large: bool) -> str:
     QPushButton#Primary:disabled {{ background: {SURFACE_3}; color: {TEXT_FAINT}; }}
     QPushButton#Danger {{ color: {DANGER}; }}
     QPushButton#Danger:hover {{ border-color: {DANGER}; }}
+    QPushButton#Danger:disabled {{ color: {TEXT_FAINT}; border-color: {SURFACE_3}; }}
     QPushButton#Ghost {{ background: transparent; border: none; color: {TEXT_DIM}; padding: {px(6)} {px(10)}; }}
     QPushButton#Ghost:hover {{ color: {TEXT}; background: {SURFACE_2}; }}
 
@@ -129,8 +140,8 @@ def stylesheet(large: bool) -> str:
     QCheckBox {{ spacing: {px(9)}; }}
     QCheckBox::indicator {{ width: {px(18)}; height: {px(18)}; border-radius: {px(5)};
         border: 1px solid #3a4656; background: {SURFACE_2}; }}
-    QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT};
-        image: none; }}
+    QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; {check_img} }}
+    QCheckBox::indicator:hover {{ border-color: {ACCENT_HOVER}; }}
     QRadioButton::indicator {{ width: {px(16)}; height: {px(16)}; }}
 
     QScrollBar:vertical {{ background: transparent; width: {px(12)}; margin: 2px; }}
@@ -147,6 +158,31 @@ def stylesheet(large: bool) -> str:
     QGroupBox {{ border: 1px solid {BORDER}; border-radius: {px(10)}; margin-top: {px(16)};
         padding: {px(12)}; font-weight: 600; }}
     QGroupBox::title {{ subcontrol-origin: margin; left: {px(12)}; padding: 0 {px(4)}; color: {TEXT_DIM}; }}
+    QMenu {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: {px(10)}; padding: {px(6)}; }}
+    QMenu::item {{ padding: {px(8)} {px(18)} {px(8)} {px(12)}; border-radius: {px(6)}; }}
+    QMenu::item:selected {{ background: {SURFACE_3}; }}
+    QMenu::separator {{ height: 1px; background: {BORDER}; margin: {px(5)} {px(4)}; }}
+    QMenu::icon {{ padding-left: {px(8)}; }}
+    QPushButton::menu-indicator {{ width: 0; image: none; }}
+    QMessageBox {{ background: {SURFACE}; }}
+    QMessageBox QPushButton {{ min-width: {px(90)}; }}
+    QTextEdit, QPlainTextEdit {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: {px(8)}; }}
+
+    #Card {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: {px(12)}; }}
+    #StatusCard {{ background: {SURFACE_2}; border-radius: {px(12)}; border: 1px solid {BORDER}; }}
+    #ActionBar {{ background: {SURFACE_2}; border: 1px solid #3a3070; border-radius: {px(12)}; }}
+    #Badge {{ background: {SURFACE_3}; color: {TEXT_DIM}; border-radius: {px(9)}; padding: {px(1)} {px(8)};
+              font-size: {px(10.5)}; font-weight: 700; }}
+    #EmuStatus {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: {px(10)}; }}
+    #EmuStatus:hover {{ border-color: #3a4656; }}
+    #Toast {{ background: {SURFACE_3}; border: 1px solid #3a4656; border-radius: {px(12)}; }}
+    #EmptyTitle {{ font-size: {px(20)}; font-weight: 700; }}
+    QPushButton#Link {{ background: transparent; border: none; color: {ACCENT_HOVER}; padding: 0; font-weight: 600; }}
+    QPushButton#Link:hover {{ color: #b3a3ff; text-decoration: underline; }}
+    QPushButton#IconButton {{ padding: {px(8)}; min-width: {px(20)}; }}
+    QListWidget#AltGrid {{ background: transparent; border: none; outline: none; }}
+    QLineEdit#Search {{ padding-left: {px(4)}; border-radius: {px(11)}; }}
+
     QToolTip {{ background: {SURFACE_3}; color: {TEXT}; border: 1px solid {BORDER}; padding: 6px; border-radius: 6px; }}
     QMessageBox QLabel {{ min-width: 360px; }}
     QSplitter::handle {{ background: {BORDER}; }}
