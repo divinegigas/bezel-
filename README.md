@@ -53,7 +53,7 @@ undo history live in your home folder and are kept. You can also use More → Ch
 Settings → Display. Gear Lever and AppImageUpdate can update it too, via the embedded update information.
 
 **Publishing a release** (maintainers): bump `__version__` in `bezel_builder/__init__.py` and `pyproject.toml`,
-add a `CHANGELOG.md` section, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The *Release* workflow runs the
+add a `CHANGELOG.md` section, then either push a tag `vX.Y.Z` or run the *Release* workflow from the Actions tab. It runs the
 tests, builds the AppImage and publishes it.
 
 ## Data locations

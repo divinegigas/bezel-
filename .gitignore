@@ -8,3 +8,5 @@ dist/
 appimage-build/
 bezel_builder/_native/*.so*
 appimage-build/
+*.AppImage.zsync
+*.AppImage.sha256

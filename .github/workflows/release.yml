@@ -1,12 +1,18 @@
 name: Release
 
-# Push a tag like v0.2.0 to build, test and publish the AppImage.
+# Publish a release either by pushing a tag like v0.2.0, or by running this workflow manually
+# (Actions > Release > Run workflow): it then tags the current commit with the app's version.
 # The app's "Update now" button downloads the AppImage + .sha256 from the latest release;
 # the embedded update info + .zsync also let Gear Lever / AppImageUpdate update it.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release tagged with the app's version (vX.Y.Z)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -26,13 +32,16 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q cmake libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libgl1
 
-      - name: Check tag matches the app version
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Work out the version
+        id: ver
         run: |
           APP=$(python -c "import re;print(re.search(r'__version__ = \"(.+)\"', open('bezel_builder/__init__.py').read()).group(1))")
-          TAG="${GITHUB_REF_NAME#v}"
-          echo "app=$APP tag=$TAG"
-          test "$APP" = "$TAG"
+          echo "app=$APP"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            test "$APP" = "${GITHUB_REF_NAME#v}" || { echo "tag ${GITHUB_REF_NAME} != app version $APP"; exit 1; }
+          fi
+          echo "version=$APP" >> "$GITHUB_OUTPUT"
+          echo "tag=v$APP" >> "$GITHUB_OUTPUT"
 
       - name: Tests
         env:
@@ -51,19 +60,24 @@ jobs:
 
       - name: Release notes
         run: |
-          python tools/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
+          python tools/release_notes.py "${{ steps.ver.outputs.version }}" > notes.md
           cat notes.md
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref_type == 'tag' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" Bezel_Builder-x86_64.AppImage* \
-            --title "Bezel Builder ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump the version first."; exit 1
+          fi
+          gh release create "$TAG" Bezel_Builder-x86_64.AppImage Bezel_Builder-x86_64.AppImage.zsync \
+            Bezel_Builder-x86_64.AppImage.sha256 --target "$GITHUB_SHA" \
+            --title "Bezel Builder ${{ steps.ver.outputs.version }}" --notes-file notes.md --latest
 
-      - name: Keep the build (manual runs)
-        if: "!startsWith(github.ref, 'refs/tags/')"
+      - name: Keep the build (test runs)
+        if: "!(github.ref_type == 'tag' || inputs.publish)"
         uses: actions/upload-artifact@v4
         with:
           name: Bezel_Builder-AppImage
