@@ -299,41 +299,46 @@ class Engine:
         for i, (g, per_stem) in enumerate(wanted):
             if i % 25 == 0:
                 progress(i, len(wanted), "Planning")
+            cores = raw.target_cores(g.system, installed, st.core_filter.get(g.system.key)) if use_ra else []
+            ds_serial = None
+            if use_ds and g.system.duckstation:
+                if g.serial:
+                    db = self.gamedb()
+                    ds_serial = db.disc_set_first(g.serial) if db else g.serial
+                else:
+                    plan.warnings.append(f"DuckStation: no disc serial for '{g.display_title}', skipped")
+            if not cores and not ds_serial:
+                plan.skipped[g.key] = ("no installed RetroArch core for this system" if use_ra
+                                       else "no emulator to configure for this system")
+                continue
             stems_ok = []
             for stem, e in per_stem:
                 img = local.get(e.key)
                 if img is None:
                     continue
-                hole = self.holes.get(img)
                 png, ocfg = self.store_paths(e)
-                if png not in seen_assets:
-                    seen_assets.add(png)
-                    plan.ops.append(PlannedOp(png, "image", g.key, src=img))
-                    plan.ops.append(PlannedOp(ocfg, "overlay-cfg", g.key, text=raw.overlay_cfg_text(png.name)))
-                stems_ok.append((stem, e, png, ocfg, hole))
+                stems_ok.append((stem, e, png, ocfg, self.holes.get(img)))
             if not stems_ok:
                 plan.skipped[g.key] = "bezel image unavailable"
                 continue
-            if use_ra:
-                cores = raw.target_cores(g.system, installed, st.core_filter.get(g.system.key))
-                if not cores:
-                    plan.skipped.setdefault(g.key, "no installed RetroArch core for this system")
+            # Shared assets: installed once, only for games that actually get a config.
+            for _, e, png, ocfg, _ in (stems_ok if cores else stems_ok[:1]):
+                if png not in seen_assets:
+                    seen_assets.add(png)
+                    plan.ops.append(PlannedOp(png, "image", g.key, src=local[e.key]))
+                    plan.ops.append(PlannedOp(ocfg, "overlay-cfg", g.key, text=raw.overlay_cfg_text(png.name)))
+            if cores:
                 plan.ops += raw.plan_game(self.retroarch, cores, g.key,
                                           [(s, oc, h) for s, _, _, oc, h in stems_ok], ctx)
-            if use_ds and g.system.duckstation:
-                if not g.serial:
-                    plan.warnings.append(f"DuckStation: no disc serial for '{g.display_title}', skipped")
-                else:
-                    db = self.gamedb()
-                    serial = db.disc_set_first(g.serial) if db else g.serial
-                    _, e, png, _, hole = stems_ok[0]
-                    if ds_store is not None:
-                        dpng = self.store_paths(e, ds_store)[0]
-                        if dpng not in seen_assets:
-                            seen_assets.add(dpng)
-                            plan.ops.append(PlannedOp(dpng, "image", g.key, src=local[e.key]))
-                        png = dpng
-                    plan.ops.append(dsw.plan_game(self.duckstation, serial, g.key, png, hole))
+            if ds_serial:
+                _, e, png, _, hole = stems_ok[0]
+                if ds_store is not None:
+                    dpng = self.store_paths(e, ds_store)[0]
+                    if dpng not in seen_assets:
+                        seen_assets.add(dpng)
+                        plan.ops.append(PlannedOp(dpng, "image", g.key, src=local[e.key]))
+                    png = dpng
+                plan.ops.append(dsw.plan_game(self.duckstation, ds_serial, g.key, png, hole))
         self.holes.save()
 
         # Files we manage that this plan no longer produces, for the games being planned.

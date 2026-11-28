@@ -104,9 +104,11 @@ def _walk(folder: Path, depth: int = 0):
 
 
 def scan_system(system: System, folder: Path, rom_root: Path) -> SystemScan:
+    # A system's own extensions win over the generic ignore list (.md is Mega Drive, not Markdown).
     files = [f for f in _walk(folder)
-             if f.suffix.lower() in system.extensions and f.suffix.lower() not in IGNORED_EXTENSIONS
-             and not f.name.startswith("._")]
+             if f.suffix.lower() in system.extensions and not f.name.startswith("._")
+             and (f.suffix.lower() not in IGNORED_EXTENSIONS or f.suffix.lower() in system.extensions)
+             and f.name.lower() not in ("readme.md", "systeminfo.txt", "metadata.txt")]
 
     # Files referenced by playlists / cue sheets are parts of another game.
     consumed: set[Path] = set()

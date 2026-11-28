@@ -53,3 +53,12 @@ def test_scan_never_modifies_roms(roms):
     before = snapshot(roms)
     scanner.scan(roms)
     assert snapshot(roms) == before
+
+
+def test_system_extension_beats_ignore_list(tmp_path):
+    d = tmp_path / "megadrive"
+    d.mkdir()
+    (d / "Sonic The Hedgehog (USA, Europe).md").write_bytes(b"\0")
+    (d / "readme.md").write_text("notes")
+    names = [g.path.name for s in scanner.scan(tmp_path) for g in s.games]
+    assert names == ["Sonic The Hedgehog (USA, Europe).md"]

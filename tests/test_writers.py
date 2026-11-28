@@ -164,3 +164,11 @@ def test_never_writes_outside_home(engine, tmp_path):
         paths.ensure_in_home(tmp_path / "outside.cfg")
     with pytest.raises(paths.UnsafePathError):
         paths.ensure_in_home(Path("/etc/retroarch.cfg"))
+
+
+def test_no_core_no_assets(engine, retroarch):
+    """Without an installed SNES core, nothing at all (not even images) is written for SNES games."""
+    (retroarch.cores_dir / "snes9x_libretro.so").unlink()
+    plan = run(engine)
+    assert not [op for op in plan.ops if op.game.startswith("snes/")]
+    assert plan.skipped["snes/Super Mario World (USA).sfc"] == "no installed RetroArch core for this system"

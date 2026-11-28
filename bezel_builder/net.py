@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -46,7 +47,7 @@ def download(url: str, dest: Path) -> Path:
     """Download atomically: write to a temp file next to ``dest`` then rename."""
     data = get_bytes(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = dest.with_name(f"{dest.name}.{os.getpid()}-{threading.get_ident()}.part")
     tmp.write_bytes(data)
     os.replace(tmp, dest)
     return dest
