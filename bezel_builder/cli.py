@@ -255,6 +255,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:                      # no arguments (e.g. double-clicked AppImage): open the GUI
+        argv = ["gui"]
     a = build_parser().parse_args(argv)
     try:
         return a.fn(a)

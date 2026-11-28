@@ -5,9 +5,10 @@ from collections import Counter
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPixmap
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
-                               QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSplitter,
+                               QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSplitter,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__
@@ -137,6 +138,15 @@ class MainWindow(QMainWindow):
         self.btn_settings = QPushButton("Settings")
         self.btn_settings.clicked.connect(self.open_settings)
         top.addWidget(self.btn_settings)
+        self.btn_more = QPushButton("More")
+        menu = QMenu(self.btn_more)
+        menu.addAction("Update bezel lists && PS1 database", self.update_data)
+        menu.addAction("Open data && backups folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.engine.data_root))))
+        menu.addSeparator()
+        menu.addAction("About Bezel Builder", self.about)
+        self.btn_more.setMenu(menu)
+        top.addWidget(self.btn_more)
         cl.addLayout(top)
         self.summary = QLabel("")
         self.summary.setObjectName("Summary")
@@ -239,7 +249,7 @@ class MainWindow(QMainWindow):
     # ================================================================ loading
     def _set_busy(self, busy: bool, msg: str = "") -> None:
         self.busy = busy
-        for b in (self.btn_apply, self.btn_undo, self.btn_rescan, self.btn_settings):
+        for b in (self.btn_apply, self.btn_undo, self.btn_rescan, self.btn_settings, self.btn_more):
             b.setEnabled(not busy)
         if busy:
             self.progress.setRange(0, 0)
@@ -494,6 +504,53 @@ class MainWindow(QMainWindow):
         else:
             self._filters_changed()
             self.detail.show_game(self.detail.game)
+
+    def update_data(self) -> None:
+        if self.busy:
+            return
+        eng = self.engine
+        systems = sorted({g.system.bezel_system for g in eng.games})
+
+        def work(progress):
+            from ..identify import gamedb
+            errors, n = [], 0
+            jobs = [(sid, s) for sid in eng.sources for s in systems]
+            for i, (sid, sysname) in enumerate(jobs):
+                progress(i, len(jobs), f"Updating bezel list {sysname}")
+                src = eng.sources[sid]
+                if hasattr(src, "refresh"):
+                    try:
+                        src.refresh(sysname)
+                        n += 1
+                    except Exception as e:  # noqa: BLE001
+                        errors.append(f"{sysname} ({sid}): {e}")
+            progress(len(jobs), len(jobs), "Updating PS1 game database")
+            try:
+                eng._gamedb = gamedb.update(eng.cache_root / "duckstation")
+                eng._gamedb_tried = True
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"PS1 database: {e}")
+            eng._indexes.clear()
+            return n, errors
+
+        def done(res):
+            n, errors = res
+            self._set_busy(False, "done")
+            self.status_label.setText(f"Updated {n} bezel lists" + (f", {len(errors)} failed" if errors else ""))
+            if errors:
+                QMessageBox.warning(self, "Update", "Some updates failed (the bundled lists are still used):\n\n"
+                                    + "\n".join(errors[:20]))
+            self.load()
+
+        self._run(work, done, "Updating…")
+
+    def about(self) -> None:
+        QMessageBox.about(self, "About Bezel Builder",
+                          f"<b>Bezel Builder {__version__}</b><br>Per-game bezels for RetroArch and DuckStation."
+                          "<br><br>Bezel artwork by <a href='https://github.com/thebezelproject'>The Bezel Project</a>, "
+                          "downloaded on demand. PS1 game data from DuckStation's game database. "
+                          "CHD reading by libchdr (BSD-3).<br><br>"
+                          f"Data: {self.engine.data_root}")
 
     def closeEvent(self, e) -> None:
         self.thumbs.clear_queue()

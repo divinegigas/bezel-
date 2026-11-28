@@ -1,3 +1,4 @@
+import pytest
 from PIL import Image, ImageDraw
 
 from bezel_builder import geometry as g
@@ -80,3 +81,22 @@ def test_hole_cache(tmp_path):
     h1 = c.get(p)
     c.save()
     assert g.HoleCache(tmp_path / "holes.json").get(p) == h1
+
+
+@pytest.mark.parametrize("screen", [(1280, 800), (2560, 1080), (1920, 1080)])
+def test_adaptive_non_16_9_screens_keep_alignment(screen):
+    """16:10 (Steam Deck) and ultrawide: the hole still lands exactly on the game image."""
+    h = g.Hole(1920, 1080, 259, 20, 1660, 1060)
+    sw, sh = screen
+    v = g.retroarch_adaptive(h, sw / sh)
+    s = float(v["input_overlay_scale_landscape"])
+    a = float(v["input_overlay_aspect_adjust_landscape"])
+    xs = s * (a + 1) if a >= 0 else s / (1 - a)       # RetroArch's landscape x_scale
+    dx = float(v["input_overlay_x_offset_landscape"]) * sw
+    # full-screen overlay: image x maps to screen x = sw/2 + (x/img_w - 0.5) * sw * xs + dx
+    left = sw / 2 + (h.x0 / h.img_w - 0.5) * sw * xs + dx
+    right = sw / 2 + (h.x1 / h.img_w - 0.5) * sw * xs + dx
+    gw = sh * float(v["video_aspect_ratio"])
+    assert abs(left - (sw - gw) / 2) < 1 and abs(right - (sw + gw) / 2) < 1
+    # bezel keeps its proportions: on-screen overlay aspect == art aspect
+    assert abs((sw * xs) / (sh * s) - 1920 / 1080) < 1e-3

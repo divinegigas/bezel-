@@ -31,3 +31,8 @@ class WriteContext:
     """Everything a writer needs besides the game itself."""
     fit_mode: str = "adaptive"
     resolution: tuple[int, int] = (1920, 1080)
+    resolution_known: bool = False     # set from settings / display detection, not the 1080p default
+
+    @property
+    def screen_aspect(self) -> float | None:
+        return self.resolution[0] / self.resolution[1] if self.resolution_known else None

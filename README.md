@@ -35,6 +35,10 @@ Options: `--roms PATH`, `--system psx snes`, `--style theme|sa`, `--fit adaptive
   resolution, including Gamescope game mode, but crops a few percent off the bezel's outer edge.
 - **Exact** is a pixel-perfect custom viewport for one output resolution.
 
+When the screen isn't 16:9 (16:10 Steam Deck, ultrawide) and the resolution is known (set in Settings, or
+auto-detected by the GUI), adaptive mode also counter-stretches the overlay. The bezel then keeps its true
+proportions and its screen opening still lines up with the game.
+
 DuckStation's border overlay is resolution-independent by design, so it needs no setting.
 
 ## Data locations

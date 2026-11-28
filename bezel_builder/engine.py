@@ -240,8 +240,9 @@ class Engine:
 
     # ------------------------------------------------------------ planning
     def context(self, detected_res: tuple[int, int] | None = None) -> WriteContext:
+        known = self.settings.resolution != "auto" or detected_res is not None
         return WriteContext(fit_mode=self.settings.fit_mode,
-                            resolution=self.settings.resolution_px(detected_res))
+                            resolution=self.settings.resolution_px(detected_res), resolution_known=known)
 
     def plan(self, progress: Progress = _noop, games: list[Game] | None = None,
              detected_res: tuple[int, int] | None = None) -> Plan:

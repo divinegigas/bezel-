@@ -278,8 +278,7 @@ class DetailPanel(QFrame):
             if img is None:
                 return None
             hole = engine.holes.get(img)
-            # adaptive is resolution-independent on 16:9; exact previews the chosen resolution's shape
-            screen = (1280, 720) if fit == "adaptive" else (1280, int(1280 * res[1] / res[0]))
+            screen = (1280, int(round(1280 * res[1] / res[0])))   # the target screen's shape
             return pil_to_qimage(preview.composite(img, hole, fit, screen, sample))
 
         t = Task(work)

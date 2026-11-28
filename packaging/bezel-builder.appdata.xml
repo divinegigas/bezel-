@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>bezel-builder</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Bezel Builder</name>
+  <summary>Per-game bezels for RetroArch and DuckStation</summary>
+  <description>
+    <p>Scans your emulation library, matches every game to a Bezel Project bezel and writes the
+    per-game configuration for RetroArch and standalone DuckStation, independent of any frontend.
+    Every change is backed up and can be undone in one click.</p>
+  </description>
+  <launchable type="desktop-id">bezel-builder.desktop</launchable>
+  <categories><category>Game</category><category>Utility</category></categories>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="0.1.0" date="2026-11-28"/></releases>
+</component>

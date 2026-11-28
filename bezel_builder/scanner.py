@@ -151,7 +151,7 @@ def scan_system(system: System, folder: Path, rom_root: Path) -> SystemScan:
             groups.setdefault((f.parent, DISC_RE.sub("", f.stem).strip().lower()), []).append(f)
         else:
             games.append(Game(system, f, rom_root, discs=[f]))
-    for (_, _), members in groups.items():
+    for members in groups.values():
         members.sort(key=_disc_number)
         games.append(Game(system, members[0], rom_root, discs=members))
 

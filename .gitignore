@@ -7,3 +7,4 @@ dist/
 *.AppImage
 appimage-build/
 bezel_builder/_native/*.so*
+appimage-build/

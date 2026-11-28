@@ -44,7 +44,6 @@ COMMON = {
     "input_overlay_opacity": "1.000000",
     "input_overlay_hide_in_menu": "true",
     "input_overlay_auto_scale": "false",
-    "input_overlay_aspect_adjust_landscape": "0.000000",
     "input_overlay_x_separation_landscape": "0.000000",
     "input_overlay_y_separation_landscape": "0.000000",
     "video_scale_integer": "false",
@@ -91,10 +90,11 @@ def override_values(overlay_cfg: Path, hole: geometry.Hole, ctx: WriteContext) -
     vals["input_overlay"] = str(overlay_cfg)
     if ctx.fit_mode == "exact":
         vals.update(geometry.retroarch_exact(hole, ctx.resolution))
+        vals["input_overlay_aspect_adjust_landscape"] = "0.000000"
         for k in ADAPTIVE_ONLY:
             vals[k] = None
     else:
-        vals.update(geometry.retroarch_adaptive(hole))
+        vals.update(geometry.retroarch_adaptive(hole, ctx.screen_aspect))
         for k in EXACT_ONLY:
             vals[k] = None
     return vals

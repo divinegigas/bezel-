@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bezel Builder
+GenericName=Bezel Manager
+Comment=Per-game bezels for RetroArch and DuckStation
+Exec=bezel-builder %U
+Icon=bezel-builder
+Terminal=false
+Categories=Game;Utility;
+Keywords=bezel;overlay;border;retroarch;duckstation;emudeck;emulation;
+StartupWMClass=bezel-builder

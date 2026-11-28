@@ -131,20 +131,28 @@ def _f(v: float) -> str:
     return f"{v + 0.0:.6f}".replace("-0.000000", "0.000000")
 
 
-def retroarch_adaptive(hole: Hole) -> dict[str, str]:
+def retroarch_adaptive(hole: Hole, screen_aspect: float | None = None) -> dict[str, str]:
     """Resolution-independent: game drawn full-height at the hole's aspect; overlay scaled to fit.
 
     RetroArch scales a full-screen overlay about (0.5, 0.5) and adds offsets in normalized
-    screen units, with the Y offset sign inverted (input_overlay.c).
+    screen units, with the Y offset sign inverted (input_overlay.c). A full-screen overlay is
+    stretched to the screen, so on a screen whose shape differs from the bezel art (16:10 Steam
+    Deck, ultrawide) ``input_overlay_aspect_adjust_landscape`` counter-stretches it: the bezel
+    keeps its true proportions (height-fit, centred) and the hole still lands on the game.
     """
     s = hole.img_h / hole.h
     cx = (hole.x0 + hole.x1) / 2 / hole.img_w
     cy = (hole.y0 + hole.y1) / 2 / hole.img_h
+    rx = 1.0
+    if screen_aspect and abs(screen_aspect - hole.img_w / hole.img_h) > 0.01:
+        rx = (hole.img_w / hole.img_h) / screen_aspect     # overlay width / screen width, height-fit
+    adjust = (rx - 1.0) if rx >= 1.0 else -(1.0 / rx - 1.0)
     return {
         "aspect_ratio_index": "20",                 # ASPECT_RATIO_CONFIG
         "video_aspect_ratio": _f(hole.w / hole.h),   # assumes square pixels in the bezel art
         "input_overlay_scale_landscape": _f(s),
-        "input_overlay_x_offset_landscape": _f(-(cx - 0.5) * s),
+        "input_overlay_aspect_adjust_landscape": _f(adjust),
+        "input_overlay_x_offset_landscape": _f(-(cx - 0.5) * s * rx),
         "input_overlay_y_offset_landscape": _f((cy - 0.5) * s),
     }
 
@@ -175,15 +183,15 @@ def game_rect_on_screen(hole: Hole, fit: str, screen: tuple[int, int] = (1920, 1
     if fit == "exact":
         kx, ky = sw / hole.img_w, sh / hole.img_h
         return (hole.x0 * kx, hole.y0 * ky, hole.w * kx, hole.h * ky), (0, 0, sw, sh)
-    gh = sh
-    gw = sh * hole.aspect * (sw / sh) / (hole.img_w / hole.img_h)
-    game = ((sw - gw) / 2, 0, gw, gh)
-    s = hole.img_h / hole.h
-    cx = (hole.x0 + hole.x1) / 2 / hole.img_w
-    cy = (hole.y0 + hole.y1) / 2 / hole.img_h
-    ow, oh = sw * s, sh * s
-    ox = sw / 2 - ow / 2 - (cx - 0.5) * s * sw
-    oy = sh / 2 - oh / 2 - (cy - 0.5) * s * sh
+    v = retroarch_adaptive(hole, sw / sh)
+    gw = sh * hole.aspect
+    game = ((sw - gw) / 2, 0, gw, sh)
+    s = float(v["input_overlay_scale_landscape"])
+    a = float(v["input_overlay_aspect_adjust_landscape"])
+    xs = s * (a + 1.0) if a >= 0 else s / (1.0 - a)
+    ow, oh = sw * xs, sh * s
+    ox = sw / 2 - ow / 2 + float(v["input_overlay_x_offset_landscape"]) * sw
+    oy = sh / 2 - oh / 2 - float(v["input_overlay_y_offset_landscape"]) * sh
     return game, (ox, oy, ow, oh)
 
 
