@@ -168,6 +168,51 @@ class EmulatorStatus(QPushButton):
         self.setMinimumHeight(self.layout().sizeHint().height())
 
 
+class UpdateBanner(QFrame):
+    """Slim banner shown when a newer release is available."""
+    update_clicked = Signal()
+
+    def __init__(self, scale: float):
+        super().__init__()
+        self.setObjectName("ActionBar")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(int(14 * scale), int(8 * scale), int(8 * scale), int(8 * scale))
+        lay.setSpacing(int(10 * scale))
+        ic = QLabel()
+        ic.setPixmap(icons.pixmap("sparkle", theme.ACCENT_HOVER, int(20 * scale), 1.8))
+        lay.addWidget(ic)
+        self.text = QLabel()
+        self.text.setTextFormat(Qt.RichText)
+        lay.addWidget(self.text, 1)
+        self.notes = QPushButton("What's new")
+        self.notes.setObjectName("Ghost")
+        lay.addWidget(self.notes)
+        self.btn = QPushButton(" Update now")
+        self.btn.setObjectName("Primary")
+        self.btn.setIcon(icons.icon("download", "#ffffff", int(16 * scale), None))
+        self.btn.setStyleSheet(f"padding: {int(7 * scale)}px {int(16 * scale)}px; font-size: {int(13 * scale)}px;")
+        self.btn.clicked.connect(self.update_clicked)
+        lay.addWidget(self.btn)
+        close = QPushButton()
+        close.setObjectName("Ghost")
+        close.setIcon(icons.icon("close", theme.TEXT_FAINT, 14))
+        close.setToolTip("Later")
+        close.clicked.connect(self.hide)
+        lay.addWidget(close)
+        self.hide()
+
+    def show_release(self, rel, can_install: bool) -> None:
+        self.text.setText(f"<b>Bezel Builder {rel.version}</b> is available "
+                          f"<span style='color:{theme.TEXT_FAINT}'>(you have {__version__})</span>")
+        self.btn.setText(" Update now" if can_install else " Download")
+        self._rel = rel
+        if not getattr(self, "_notes_connected", False):
+            self.notes.clicked.connect(lambda: QMessageBox.information(
+                self, f"What's new in {self._rel.version}", self._rel.notes or "See the release page for details."))
+            self._notes_connected = True
+        self.show()
+
+
 class MainWindow(QMainWindow):
     rebuild_requested = Signal()
 
@@ -184,7 +229,10 @@ class MainWindow(QMainWindow):
         self.resize(int(1480 * min(self.k, 1.15)), int(900 * min(self.k, 1.15)))
         self._build()
         self._update_emulators()
+        self._release = None
         QTimer.singleShot(0, self.load)
+        if engine.settings.check_updates and not engine.offline:
+            QTimer.singleShot(2500, lambda: self.check_for_updates(manual=False))
 
     # ================================================================ layout
     def _build(self) -> None:
@@ -305,10 +353,15 @@ class MainWindow(QMainWindow):
         menu.addAction(icons.icon("folder", theme.TEXT_DIM), "Open data && backups folder", lambda:
                        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.engine.data_root))))
         menu.addSeparator()
+        menu.addAction(icons.icon("sparkle", theme.TEXT_DIM), "Check for updates…",
+                       lambda: self.check_for_updates(manual=True))
         menu.addAction(icons.icon("info", theme.TEXT_DIM), "About Bezel Builder", self.about)
         self.btn_more.setMenu(menu)
         top.addWidget(self.btn_more)
         cl.addLayout(top)
+        self.update_banner = UpdateBanner(k)
+        self.update_banner.update_clicked.connect(self.install_update)
+        cl.addWidget(self.update_banner)
         self.summary = QLabel("")
         self.summary.setObjectName("Summary")
         self.summary.setTextFormat(Qt.RichText)
@@ -792,6 +845,86 @@ class MainWindow(QMainWindow):
             self.load()
 
         self._run(work, done, "Updating…")
+
+    # ================================================================ self-update
+    def check_for_updates(self, manual: bool = False) -> None:
+        from .. import updater
+
+        def work(_p):
+            return updater.check()
+
+        def done(rel):
+            self._release = rel
+            if rel:
+                self.update_banner.show_release(rel, updater.running_appimage() is not None)
+            elif manual:
+                self.toast.show_message("You're up to date", f"Bezel Builder {__version__} is the latest version.",
+                                        "ok")
+
+        def failed(msg):
+            if manual:
+                self.toast.show_message("Couldn't check for updates", msg, "warn", 8000)
+
+        t = Task(work)
+        t.signals.finished.connect(done)
+        t.signals.failed.connect(failed)
+        self.pool.start(t)
+
+    def install_update(self) -> None:
+        import threading
+
+        from PySide6.QtCore import QProcess
+        from PySide6.QtWidgets import QProgressDialog
+
+        from .. import updater
+        rel = self._release
+        if rel is None:
+            return
+        if updater.running_appimage() is None:
+            QDesktopServices.openUrl(QUrl(rel.page))      # running from source: open the release page
+            return
+        cancel = threading.Event()
+        dlg = QProgressDialog(f"Downloading Bezel Builder {rel.version}…", "Cancel", 0, 100, self)
+        dlg.setWindowTitle("Updating")
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.canceled.connect(cancel.set)
+        dlg.show()
+
+        def work(progress):
+            return updater.download_and_install(rel, progress=lambda d, t: progress(d, t, "download"),
+                                                cancel=cancel)
+
+        def on_progress(d, t, _m):
+            if t:
+                dlg.setValue(int(d * 100 / t))
+                dlg.setLabelText(f"Downloading Bezel Builder {rel.version}…  {d // 1048576} of {t // 1048576} MB")
+
+        def done(path):
+            dlg.close()
+            self.update_banner.hide()
+            r = QMessageBox.question(self, "Update installed",
+                                     f"Bezel Builder {rel.version} is installed.\n\nRestart now to use it?",
+                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if r == QMessageBox.Yes:
+                self.engine.settings.save()
+                QProcess.startDetached(str(path), [])
+                from PySide6.QtWidgets import QApplication
+                QApplication.quit()
+
+        def failed(msg):
+            dlg.close()
+            if "Cancelled" not in msg:
+                self.toast.show_message("Update failed", msg + "\nYour current version is unchanged.", "error",
+                                        12000)
+
+        t = Task(work)
+        t.signals.progress.connect(on_progress)
+        t.signals.finished.connect(done)
+        t.signals.failed.connect(failed)
+        self.pool.start(t)
 
     def about(self) -> None:
         QMessageBox.about(self, "About Bezel Builder",

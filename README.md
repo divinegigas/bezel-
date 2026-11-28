@@ -41,6 +41,21 @@ proportions and its screen opening still lines up with the game.
 
 DuckStation's border overlay is resolution-independent by design, so it needs no setting.
 
+## Installing and updating
+
+Download `Bezel_Builder-x86_64.AppImage` from the [latest release](https://github.com/divinegigas/bezel-/releases/latest),
+make it executable (`chmod +x`, or open it with Gear Lever on Bazzite) and run it.
+
+The app updates itself. On startup it checks for a new release and shows a banner. *Update now* downloads the
+new AppImage, verifies its SHA-256 and swaps it in place, then restarts. Your settings, applied bezels and
+undo history live in your home folder and are kept. You can also use More → Check for updates, or
+`./Bezel_Builder-x86_64.AppImage self-update` from a terminal. The startup check can be turned off in
+Settings → Display. Gear Lever and AppImageUpdate can update it too, via the embedded update information.
+
+**Publishing a release** (maintainers): bump `__version__` in `bezel_builder/__init__.py` and `pyproject.toml`,
+add a `CHANGELOG.md` section, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The *Release* workflow runs the
+tests, builds the AppImage and publishes it.
+
 ## Data locations
 
 | What | Where |

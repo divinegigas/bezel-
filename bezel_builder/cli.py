@@ -208,6 +208,29 @@ def cmd_update(a) -> int:
     return 0
 
 
+def cmd_self_update(a) -> int:
+    from . import updater
+    rel = updater.check()
+    if not rel:
+        print(f"Bezel Builder {__version__} is the latest version.")
+        return 0
+    print(f"Bezel Builder {rel.version} is available (you have {__version__}).")
+    if a.check:
+        return 0
+    if updater.running_appimage() is None:
+        print(f"Not running as an AppImage. Download it from {rel.page} or update with git.")
+        return 1
+
+    def prog(d, t):
+        if sys.stderr.isatty() and t:
+            sys.stderr.write(f"\r\033[KDownloading {d // 1048576}/{t // 1048576} MB")
+    path = updater.download_and_install(rel, progress=prog)
+    if sys.stderr.isatty():
+        sys.stderr.write("\r\033[K")
+    print(f"Updated {path} to {rel.version}.")
+    return 0
+
+
 def cmd_gui(a) -> int:
     from .gui.app import main as gui_main
     return gui_main([])
@@ -250,6 +273,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("update", parents=[common], help="refresh bezel indexes + DuckStation gamedb")
     p.add_argument("--all-systems", action="store_true")
     p.set_defaults(fn=cmd_update)
+    p = sub.add_parser("self-update", help="update the AppImage to the latest release")
+    p.add_argument("--check", action="store_true", help="only check, don't install")
+    p.set_defaults(fn=cmd_self_update)
     sub.add_parser("gui", help="launch the desktop app").set_defaults(fn=cmd_gui)
     return ap
 

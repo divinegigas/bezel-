@@ -119,7 +119,12 @@ if [ -z "$APPIMAGETOOL" ]; then
   chmod +x "$BUILD/appimagetool"
   APPIMAGETOOL="$BUILD/appimagetool"
 fi
-ARCH="$ARCH" "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT" > "$BUILD/appimagetool.log" 2>&1 || { cat "$BUILD/appimagetool.log"; exit 1; }
+UPDATE_ARGS=()
+if [ -n "${UPDATE_INFO:-}" ]; then      # e.g. gh-releases-zsync|owner|repo|latest|Bezel_Builder-x86_64.AppImage.zsync
+  UPDATE_ARGS=(-u "$UPDATE_INFO")
+fi
+cd "$ROOT"
+ARCH="$ARCH" "$APPIMAGETOOL" --no-appstream "${UPDATE_ARGS[@]}" "$APPDIR" "$OUT" > "$BUILD/appimagetool.log" 2>&1 || { cat "$BUILD/appimagetool.log"; exit 1; }
 chmod +x "$OUT"
 
 log "Built $OUT ($(du -h "$OUT" | cut -f1))"

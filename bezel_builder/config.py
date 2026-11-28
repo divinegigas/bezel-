@@ -29,6 +29,7 @@ class Settings:
     # Manual choices: game key -> {"type": "bezel"|"local"|"none", "key"/"path": ...}
     choices: dict[str, dict] = field(default_factory=dict)
     large_text: bool = False
+    check_updates: bool = True         # look for a new AppImage release on startup
     # RetroArch cores to write for, per system; empty = every installed core for the system.
     core_filter: dict[str, list[str]] = field(default_factory=dict)
 

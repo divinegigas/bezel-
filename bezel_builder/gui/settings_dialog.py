@@ -91,6 +91,9 @@ class SettingsDialog(QDialog):
         self.large = QCheckBox("Large text (TV / couch distance)")
         self.large.setChecked(settings.large_text)
         f.addRow("", self.large)
+        self.updates = QCheckBox("Check for app updates on startup")
+        self.updates.setChecked(settings.check_updates)
+        f.addRow("", self.updates)
         tabs.addTab(w, "Display")
 
         # ---- Matching
@@ -151,6 +154,7 @@ class SettingsDialog(QDialog):
         s.fit_mode = self.fit.currentData()
         s.resolution = self.res.currentData()
         s.large_text = self.large.isChecked()
+        s.check_updates = self.updates.isChecked()
         s.style = self.style.currentData()
         s.fallback = self.fallback.currentData()
         s.min_fuzzy_score = self.minfuzzy.value()

@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-USER_AGENT = "bezel-builder/0.1 (+https://github.com/)"
+USER_AGENT = "bezel-builder (+https://github.com/divinegigas/bezel-)"
 TIMEOUT = 60
 
 
