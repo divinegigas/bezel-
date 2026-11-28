@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Downloads (bezels, updates, game database) now trust your system's certificate store as well as the
+  AppImage's built-in one, so they also work behind proxies or with custom/corporate certificates.
+
 ## 0.2.1
 
 - After an update, the first launch confirms it ("Updated to 0.2.1") with a link to what's new.

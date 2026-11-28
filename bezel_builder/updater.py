@@ -102,7 +102,7 @@ def download_and_install(rel: Release, target: Path | None = None,
     done = 0
     try:
         req = urllib.request.Request(rel.url, headers={"User-Agent": net.USER_AGENT})
-        with urllib.request.urlopen(req, timeout=net.TIMEOUT) as resp, open(tmp, "wb") as out:
+        with net.urlopen(req) as resp, open(tmp, "wb") as out:
             total = int(resp.headers.get("Content-Length") or rel.size or 0)
             while True:
                 if cancel is not None and cancel.is_set():
