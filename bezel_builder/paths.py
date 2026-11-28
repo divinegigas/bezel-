@@ -104,13 +104,36 @@ class RetroArchPaths:
     def overrides_dir(self) -> Path:
         return self.root / "config"
 
+    def _cfg_path(self, key: str) -> Path | None:
+        """A directory setting from retroarch.cfg (``~`` expanded; RetroArch's ``:`` = app dir is ignored)."""
+        v = read_cfg_value(self.config_file, key)
+        if not v or v in ("default", ":") or v.startswith(":"):
+            return None
+        p = Path(os.path.expanduser(v))
+        return p if p.is_absolute() else None
+
     @property
     def cores_dir(self) -> Path:
-        return self.root / "cores"
+        return self._cfg_path("libretro_directory") or self.root / "cores"
 
     @property
     def info_dir(self) -> Path:
-        return self.root / "info"
+        return self._cfg_path("libretro_info_path") or self.root / "info"
+
+    @property
+    def core_dirs(self) -> list[Path]:
+        """Every place this RetroArch may load cores from (configured one first)."""
+        out = [self.cores_dir, self.root / "cores"]
+        if self.flatpak:
+            # cores bundled/installed by the Flatpak itself (user and system installations)
+            for base in (home() / ".local/share/flatpak", Path("/var/lib/flatpak")):
+                out.append(base / "app/org.libretro.RetroArch/current/active/files/lib/libretro")
+        seen, uniq = set(), []
+        for d in out:
+            if str(d) not in seen:
+                seen.add(str(d))
+                uniq.append(d)
+        return uniq
 
     @property
     def overlays_dir(self) -> Path:
@@ -166,6 +189,18 @@ class DuckStationPaths:
     def can_read_home(self) -> bool:
         """Flatpak DuckStation may not see files outside its sandbox."""
         return self.kind != "flatpak"
+
+
+def read_cfg_value(path: Path, key: str) -> str | None:
+    """A value from a RetroArch-style ``key = "value"`` file."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    m = None
+    for m in re.finditer(rf'^\s*{re.escape(key)}\s*=\s*"?([^"\n]*)"?\s*$', text, re.M):
+        pass
+    return m.group(1).strip() if m else None
 
 
 def read_ini_value(path: Path, section: str, key: str) -> str | None:

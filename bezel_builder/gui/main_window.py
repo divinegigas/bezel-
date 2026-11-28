@@ -705,7 +705,10 @@ class MainWindow(QMainWindow):
         ds = sum(1 for op in todo if op.kind == "ini")
         backups = status["backup+merge"] + status["backup+overwrite"]
         if not todo and not plan.stale:
-            self.toast.show_message("Already up to date", "Every bezel in view is already applied.", "ok")
+            if plan.ops:
+                self.toast.show_message("Already up to date", "Every bezel in view is already applied.", "ok")
+            else:
+                self._explain_nothing(plan)
             return
         games = len({op.game for op in todo if op.kind in ("ra-cfg", "ini")}) or len({op.game for op in todo})
         rows = [f"RetroArch game overrides: <b>{ra}</b>", f"DuckStation game settings: <b>{ds}</b>",
@@ -742,6 +745,41 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is not go:
             return
         self._run(lambda p: eng.apply(plan, p), self._applied, "Writing…")
+
+    def _explain_nothing(self, plan) -> None:
+        """Nothing could be written: say exactly why, instead of failing silently."""
+        eng = self.engine
+        reasons = Counter(plan.skipped.values())
+        hints = []
+        if not eng.retroarch and not eng.duckstation:
+            hints.append("Neither RetroArch nor DuckStation was found. Set their folders in Settings → Paths.")
+        if not eng.settings.enable_retroarch and not eng.settings.enable_duckstation:
+            hints.append("Both RetroArch and DuckStation are switched off in Settings → Paths.")
+        if any("download" in r for r in reasons):
+            hints.append("Bezel images couldn't be downloaded. Check your internet connection; "
+                         "images that downloaded once work offline afterwards.")
+        if any("core" in r for r in reasons):
+            hints.append("No RetroArch core for these systems was found. Install the cores in RetroArch "
+                         "(Main Menu → Online Updater → Core Downloader) or through EmuDeck.")
+        text = "<p style='font-size:15px'><b>Nothing could be applied</b></p>"
+        if reasons:
+            text += "<br>".join(f"{n} game{'s' if n != 1 else ''}: {why}" for why, n in reasons.most_common(5))
+        if hints:
+            text += "<p style='color:%s'>%s</p>" % (theme.TEXT_DIM, "<br><br>".join(hints))
+        log = eng.data_root / "last-apply.log"
+        text += f"<p style='color:{theme.TEXT_FAINT}'>Full report: {log}</p>"
+        box = QMessageBox(self)
+        box.setWindowTitle("Nothing to apply")
+        box.setIcon(QMessageBox.Warning)
+        box.setTextFormat(Qt.RichText)
+        box.setText(text)
+        if plan.warnings:
+            box.setDetailedText("\n".join(plan.warnings[:100]))
+        box.addButton(QMessageBox.Ok)
+        opn = box.addButton("Open report", QMessageBox.ActionRole)
+        box.exec()
+        if box.clickedButton() is opn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(log)))
 
     def _applied(self, counts) -> None:
         self.model.refresh_all()

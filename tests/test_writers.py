@@ -44,7 +44,8 @@ def test_dry_run_writes_nothing(engine, home):
     after = snapshot(home)
     # only caches (hole detection) may appear, inside the app's own data dir
     new = set(after) - set(before)
-    assert all(p.startswith(".local/share/bezel-builder/cache/") for p in new)
+    assert all(p.startswith(".local/share/bezel-builder/cache/") or p == ".local/share/bezel-builder/last-apply.log"
+               for p in new)
 
 
 def test_apply_retroarch(engine, retroarch):
@@ -172,3 +173,25 @@ def test_no_core_no_assets(engine, retroarch):
     plan = run(engine)
     assert not [op for op in plan.ops if op.game.startswith("snes/")]
     assert plan.skipped["snes/Super Mario World (USA).sfc"] == "no installed RetroArch core for this system"
+
+
+def test_no_cores_found_still_writes_for_all_supported_cores(engine, retroarch):
+    for so in retroarch.cores_dir.glob("*.so"):
+        so.unlink()
+    plan = run(engine)
+    assert any("No RetroArch cores found" in w for w in plan.warnings)
+    cores = {op.path.parent.name for op in plan.ops if op.kind == "ra-cfg" and op.game.startswith("snes/")}
+    assert {"Snes9x", "bsnes"} <= cores
+    assert (engine.data_root / "last-apply.log").read_text().count("Skipped") >= 1
+
+
+def test_libretro_directory_from_config(engine, retroarch, home):
+    custom = home / "my-cores"
+    custom.mkdir()
+    (custom / "snes9x_libretro.so").write_bytes(b"")
+    for so in retroarch.cores_dir.glob("*.so"):
+        so.unlink()
+    cfg = retroarch.config_file
+    cfg.write_text(cfg.read_text() + f'libretro_directory = "{custom}"\n')
+    from bezel_builder.writers.retroarch import installed_cores
+    assert retroarch.cores_dir == custom and installed_cores(retroarch) == {"Snes9x"}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3
+
+- **Fix: Apply silently did nothing** when no file could be written (it showed a small "Already up to date"
+  message and reset). It now explains exactly why, e.g. "72 games: no installed RetroArch core", with
+  what to do about it, and writes a full report to `~/.local/share/bezel-builder/last-apply.log`.
+- RetroArch cores are found where RetroArch is configured to load them (`libretro_directory` in
+  retroarch.cfg) and in the Flatpak's own core folder. If none can be found, overrides are written for every
+  core that supports the system instead of skipping everything.
+
 ## 0.2.2
 
 - Downloads (bezels, updates, game database) now trust your system's certificate store as well as the

@@ -259,6 +259,10 @@ class Engine:
         if use_ds:
             plan.warnings += dsw.check_config(self.duckstation)
         installed = raw.installed_cores(self.retroarch) if use_ra else None
+        if use_ra and installed is None:
+            plan.warnings.append(
+                f"No RetroArch cores found (looked in {self.retroarch.cores_dir}). Writing overrides for every "
+                "core that supports each system; the ones you don't use are simply ignored by RetroArch.")
 
         # Resolve every game's bezels first, then download what's missing in parallel.
         wanted: list[tuple[Game, list[tuple[str, BezelEntry]]]] = []
@@ -320,7 +324,7 @@ class Engine:
                 png, ocfg = self.store_paths(e)
                 stems_ok.append((stem, e, png, ocfg, self.holes.get(img)))
             if not stems_ok:
-                plan.skipped[g.key] = "bezel image unavailable"
+                plan.skipped[g.key] = "bezel image couldn't be downloaded"
                 continue
             # Shared assets: installed once, only for games that actually get a config.
             for _, e, png, ocfg, _ in (stems_ok if cores else stems_ok[:1]):
@@ -349,7 +353,31 @@ class Engine:
             if rec.game in keys and p not in planned_paths and rec.kind in ("ra-cfg", "ini"):
                 plan.stale.append(p)
         progress(len(wanted), len(wanted), "Planned")
+        self._write_plan_log(plan, games)
         return plan
+
+    def _write_plan_log(self, plan: Plan, games) -> None:
+        """~/.local/share/bezel-builder/last-apply.log: what was planned and why games were skipped."""
+        from collections import Counter
+
+        from . import __version__
+        try:
+            lines = [f"Bezel Builder {__version__}", f"ROM root: {self.rom_root}",
+                     f"RetroArch: {self.retroarch.root if self.retroarch else 'not found'}"
+                     + (f" (cores: {self.retroarch.cores_dir})" if self.retroarch else ""),
+                     f"DuckStation: {self.duckstation.root if self.duckstation else 'not found'}",
+                     f"Settings: retroarch={self.settings.enable_retroarch} duckstation={self.settings.enable_duckstation}"
+                     f" style={self.settings.style} fit={self.settings.fit_mode}",
+                     f"Games planned: {len(games)}  file operations: {len(plan.ops)}  to revert: {len(plan.stale)}",
+                     "", "Skipped (reason: count):"]
+            lines += [f"  {why}: {n}" for why, n in Counter(plan.skipped.values()).most_common()]
+            lines += ["", "Warnings:"] + [f"  {w}" for w in plan.warnings]
+            lines += ["", "Skipped games:"] + [f"  {k}: {why}" for k, why in sorted(plan.skipped.items())]
+            lines += ["", "Operations:"] + [f"  {self.op_status(op):16} {op.path}" for op in plan.ops]
+            self.data_root.mkdir(parents=True, exist_ok=True)
+            (self.data_root / "last-apply.log").write_text("\n".join(lines) + "\n")
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ describing
     def op_status(self, op: PlannedOp) -> str:

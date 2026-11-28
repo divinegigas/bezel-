@@ -54,21 +54,27 @@ ADAPTIVE_ONLY = ("video_aspect_ratio",)
 
 
 def installed_cores(ra: RetroArchPaths) -> set[str] | None:
-    """library_names of installed cores, or None if the cores folder can't be read."""
-    if not ra.cores_dir.is_dir():
-        return None
+    """library_names of installed cores, or None if no cores could be found anywhere
+    (then overrides are written for every core that supports the system)."""
     out = set()
-    for so in ra.cores_dir.glob("*_libretro.so"):
-        base = so.name[: -len("_libretro.so")]
-        name = None
-        info = ra.info_dir / f"{base}_libretro.info"
+    for d in ra.core_dirs:
         try:
-            m = re.search(r'^\s*corename\s*=\s*"([^"]+)"', info.read_text(errors="replace"), re.M)
-            name = m.group(1) if m else None
+            sos = list(d.glob("*_libretro.so"))
         except OSError:
-            pass
-        out.add(name or KNOWN_CORES.get(base, base))
-    return out
+            continue
+        for so in sos:
+            base = so.name[: -len("_libretro.so")]
+            name = None
+            for info in (ra.info_dir / f"{base}_libretro.info", so.with_suffix(".info")):
+                try:
+                    m = re.search(r'^\s*corename\s*=\s*"([^"]+)"', info.read_text(errors="replace"), re.M)
+                    name = m.group(1) if m else None
+                except OSError:
+                    continue
+                if name:
+                    break
+            out.add(name or KNOWN_CORES.get(base, base))
+    return out or None
 
 
 def target_cores(system: System, installed: set[str] | None, only: list[str] | None = None) -> list[str]:
