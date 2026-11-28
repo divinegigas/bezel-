@@ -139,3 +139,14 @@ def test_applied_badge_after_apply(qapp, window):
     w.engine.undo_all()
     w.model.refresh_all()
     assert not any(w.proxy.index(r, 0).data(AppliedRole) for r in range(w.proxy.rowCount()))
+
+
+def test_updated_toast_once(qapp, window, monkeypatch):
+    from bezel_builder import __version__
+    w = window
+    w.engine.settings.last_seen_version = "0.0.1"
+    w._announce_update()
+    assert w.toast.isVisible() and __version__ in w.toast.title.text() and w.toast.action.isVisibleTo(w.toast)
+    w.toast.hide()
+    w._announce_update()                      # second launch: nothing to announce
+    assert not w.toast.isVisible() and w.engine.settings.last_seen_version == __version__

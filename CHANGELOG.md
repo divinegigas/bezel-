@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- After an update, the first launch confirms it ("Updated to 0.2.1") with a link to what's new.
+- `bezel-builder self-update [--check]` for updating from a terminal (e.g. over SSH or from game mode).
+- Toasts can carry an action link.
+
 ## 0.2.0
 
 - **Updates from inside the app.** Bezel Builder checks for a new version on startup and shows a banner;

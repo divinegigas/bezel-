@@ -56,6 +56,13 @@ class Toast(QFrame):
         self.body.setWordWrap(True)
         col.addWidget(self.title)
         col.addWidget(self.body)
+        self.action = QPushButton()
+        self.action.setObjectName("Link")
+        self.action.setCursor(Qt.PointingHandCursor)
+        self.action.hide()
+        self._action_cb = None
+        self.action.clicked.connect(lambda: self._action_cb and self._action_cb())
+        col.addWidget(self.action, 0, Qt.AlignLeft)
         lay.addLayout(col, 1)
         close = QPushButton()
         close.setObjectName("Ghost")
@@ -70,7 +77,12 @@ class Toast(QFrame):
         self.timer.timeout.connect(self._fade)
         self.hide()
 
-    def show_message(self, title: str, body: str, kind: str = "ok", ms: int = 6000) -> None:
+    def show_message(self, title: str, body: str, kind: str = "ok", ms: int = 6000,
+                     action: tuple[str, object] | None = None) -> None:
+        self.action.setVisible(action is not None)
+        if action:
+            self.action.setText(action[0])
+            self._action_cb = action[1]
         col = {"ok": theme.STATUS_COLORS["exact"], "warn": theme.STATUS_COLORS["fuzzy"],
                "error": theme.DANGER, "info": theme.ACCENT_HOVER}[kind]
         name = {"ok": "check", "warn": "info", "error": "info", "info": "info"}[kind]
@@ -231,6 +243,7 @@ class MainWindow(QMainWindow):
         self._update_emulators()
         self._release = None
         QTimer.singleShot(0, self.load)
+        QTimer.singleShot(1200, self._announce_update)
         if engine.settings.check_updates and not engine.offline:
             QTimer.singleShot(2500, lambda: self.check_for_updates(manual=False))
 
@@ -847,6 +860,18 @@ class MainWindow(QMainWindow):
         self._run(work, done, "Updating…")
 
     # ================================================================ self-update
+    def _announce_update(self) -> None:
+        """After an update, say so once (with a link to the release notes)."""
+        from .. import updater
+        s = self.engine.settings
+        prev, s.last_seen_version = s.last_seen_version, __version__
+        s.save()
+        if prev and updater.is_newer(__version__, prev):
+            url = QUrl(f"{updater.RELEASES_PAGE}/tag/v{__version__}")
+            self.toast.show_message(f"Updated to {__version__}",
+                                    f"You were on {prev}. Your settings and applied bezels were kept.", "ok", 9000,
+                                    action=("What's new", lambda: QDesktopServices.openUrl(url)))
+
     def check_for_updates(self, manual: bool = False) -> None:
         from .. import updater
 
