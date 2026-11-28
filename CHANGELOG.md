@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.4
+
+- **Finds RetroArch and DuckStation much more reliably.** Besides the standard locations, it follows EmuDeck's
+  links in `Emulation/saves` back to each emulator's folder, searches your home folder for their settings,
+  and accepts emulators that are installed but haven't saved settings yet.
+- **Settings → Paths → Find** searches for each emulator and lets you pick if there's more than one.
+- If neither emulator is found you get a clear message with a *Find them…* button; the sidebar card opens Paths.
+- Warns when the app was started inside another app's sandbox (e.g. Gear Lever's Launch button), where it
+  can't see RetroArch's settings, and stores its own settings in the right place even then.
+
 ## 0.2.3
 
 - **Fix: Apply silently did nothing** when no file could be written (it showed a small "Already up to date"

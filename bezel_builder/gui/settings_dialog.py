@@ -3,22 +3,29 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox,
-                               QTabWidget, QVBoxLayout, QWidget)
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+                               QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from ..config import Settings
 from ..systems import SYSTEMS
 
 
 class PathRow(QWidget):
-    def __init__(self, value: str, placeholder: str):
+    def __init__(self, value: str, placeholder: str, finder=None, what: str = ""):
         super().__init__()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.edit = QLineEdit(value)
         self.edit.setPlaceholderText(placeholder)
         lay.addWidget(self.edit, 1)
+        self.finder, self.what = finder, what
+        if finder is not None:
+            f = QPushButton("Find")
+            f.setToolTip(f"Search your home folder for {what}")
+            f.clicked.connect(self._find)
+            lay.addWidget(f)
         b = QPushButton("Browse…")
         b.clicked.connect(self._browse)
         lay.addWidget(b)
@@ -28,12 +35,29 @@ class PathRow(QWidget):
         if d:
             self.edit.setText(d)
 
+    def _find(self):
+        found = self.finder()
+        if not found:
+            QMessageBox.information(self, "Not found",
+                                    f"Couldn't find {self.what} anywhere in your home folder.\n\n"
+                                    f"If it's installed, start it once so it creates its settings, then try again. "
+                                    f"Or use Browse… to pick its folder.")
+            return
+        if len(found) == 1:
+            self.edit.setText(str(found[0]))
+            return
+        menu = QMenu(self)
+        for p in found[:12]:
+            menu.addAction(str(p), lambda p=p: self.edit.setText(str(p)))
+        menu.exec(self.mapToGlobal(QPoint(0, self.height())))
+
     def value(self) -> str:
         return self.edit.text().strip()
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, engine, detected_res, present_systems: set[str], parent=None):
+    def __init__(self, settings: Settings, engine, detected_res, present_systems: set[str], parent=None,
+                 tab: int = 0):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setMinimumWidth(640)
@@ -47,9 +71,14 @@ class SettingsDialog(QDialog):
         f = QFormLayout(w)
         f.setVerticalSpacing(12)
         self.rom = PathRow(settings.rom_root, f"auto: {engine.rom_root or 'not found'}")
-        self.ra = PathRow(settings.retroarch_root, f"auto: {engine.retroarch.root if engine.retroarch else 'not found'}")
+        from .. import paths as P
+        self.ra = PathRow(settings.retroarch_root,
+                          f"auto: {engine.retroarch.root if engine.retroarch else 'not found, use Find'}",
+                          lambda: [r.root for r in P.find_retroarch_all(engine.rom_root)], "a RetroArch configuration")
         self.ds = PathRow(settings.duckstation_root,
-                          f"auto: {engine.duckstation.root if engine.duckstation else 'not found'}")
+                          f"auto: {engine.duckstation.root if engine.duckstation else 'not found, use Find'}",
+                          lambda: [d.root for d in P.find_duckstation_all(engine.rom_root)],
+                          "DuckStation's settings")
         f.addRow("ROM folder", self.rom)
         f.addRow("RetroArch config", self.ra)
         f.addRow("DuckStation data", self.ds)
@@ -143,6 +172,7 @@ class SettingsDialog(QDialog):
         v.addWidget(sc)
         tabs.addTab(w, "Systems")
 
+        tabs.setCurrentIndex(tab)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)

@@ -159,7 +159,7 @@ class EmulatorStatus(QPushButton):
         super().__init__()
         self.setObjectName("EmuStatus")
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Change paths in Settings")
+        self.setToolTip("Click to change or find the emulator folders")
         self.k = scale
         lay = QVBoxLayout(self)
         lay.setContentsMargins(int(12 * scale), int(10 * scale), int(12 * scale), int(10 * scale))
@@ -326,7 +326,7 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.low_only)
         sl.addSpacing(int(10 * k))
         self.emu_status = EmulatorStatus(k)
-        self.emu_status.clicked.connect(self.open_settings)
+        self.emu_status.clicked.connect(lambda: self.open_settings(tab=0))
         sl.addWidget(self.emu_status)
         body.addWidget(side)
 
@@ -565,6 +565,7 @@ class MainWindow(QMainWindow):
 
     def _loaded(self, _res) -> None:
         self._set_busy(False)
+        self._warn_paths()
         games = self.engine.games
         if not games:
             self._show_empty("folder", "No games found",
@@ -746,6 +747,24 @@ class MainWindow(QMainWindow):
             return
         self._run(lambda p: eng.apply(plan, p), self._applied, "Writing…")
 
+    def _warn_paths(self) -> None:
+        from .. import paths
+        e = self.engine
+        if getattr(self, "_warned_paths", False):
+            return
+        if paths.in_flatpak_sandbox():
+            self._warned_paths = True
+            QMessageBox.warning(
+                self, "Started inside another app's sandbox",
+                "Bezel Builder was started from inside another app's sandbox (for example Gear Lever's "
+                "Launch button), so it can't see RetroArch's settings.\n\nClose it and start Bezel Builder from "
+                "your application menu, Steam, or by double-clicking the AppImage in your file manager.")
+        elif not e.retroarch and not e.duckstation:
+            self._warned_paths = True
+            self.toast.show_message("RetroArch and DuckStation not found",
+                                    "Bezel Builder needs at least one of them to write bezels.", "warn", 15000,
+                                    action=("Find them…", lambda: self.open_settings(tab=0)))
+
     def _explain_nothing(self, plan) -> None:
         """Nothing could be written: say exactly why, instead of failing silently."""
         eng = self.engine
@@ -834,12 +853,12 @@ class MainWindow(QMainWindow):
             self.engine.rom_root = Path(d)
             self.load()
 
-    def open_settings(self) -> None:
+    def open_settings(self, tab: int = 0) -> None:
         if self.busy:
             return
         s = self.engine.settings
         present = {g.system.key for g in self.engine.games}
-        dlg = SettingsDialog(s, self.engine, self._screen_res(), present, self)
+        dlg = SettingsDialog(s, self.engine, self._screen_res(), present, self, tab=tab if isinstance(tab, int) else 0)
         if not dlg.exec():
             return
 

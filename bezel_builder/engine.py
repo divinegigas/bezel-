@@ -83,13 +83,13 @@ class Engine:
                 r = Path(os.path.expanduser(s.retroarch_root))
                 self.retroarch = paths.RetroArchPaths(r, ".var/app" in str(r))
             else:
-                self.retroarch = paths.detect_retroarch()
+                self.retroarch = paths.detect_retroarch(self.rom_root)
         if self.duckstation is None:
             if s.duckstation_root:
                 r = Path(os.path.expanduser(s.duckstation_root))
                 self.duckstation = paths.DuckStationPaths(r, "flatpak" if ".var/app" in str(r) else "appimage")
             else:
-                self.duckstation = paths.detect_duckstation()
+                self.duckstation = paths.detect_duckstation(self.rom_root)
 
     @property
     def source(self):
