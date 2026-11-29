@@ -42,6 +42,10 @@ class System:
         return (self.key, *self.folders)
 
 
+DOLPHIN_NOTE = ("Bezels show when this game runs in RetroArch's Dolphin core. Standalone Dolphin can't display "
+                "bezels. In RetroDECK / ES-DE choose \"Dolphin\" (RetroArch) as the emulator for this system.")
+
+
 def _s(*a, **k) -> System:
     return System(*a, **k)
 
@@ -64,8 +68,16 @@ SYSTEMS: tuple[System, ...] = (
     _s("n64", "Nintendo 64", "N64", (".n64", ".z64", ".v64", ".zip", ".7z"), ("Mupen64Plus-Next", "ParaLLEl N64")),
     _s("nds", "Nintendo DS", "NDS", (".nds", ".zip", ".7z"), ("melonDS DS", "melonDS", "DeSmuME")),
     _s("virtualboy", "Virtual Boy", "Virtualboy", (".vb", ".zip", ".7z"), ("Beetle VB",)),
-    _s("gc", "Nintendo GameCube", "GC", (".iso", ".gcm", ".gcz", ".rvz", ".ciso"), ("dolphin-emu",)),
-    _s("wii", "Nintendo Wii", "Wii", (".iso", ".wbfs", ".rvz", ".gcz"), ("dolphin-emu",)),
+    # Dolphin's libretro core reports library_name "dolphin-emu" (libretro/dolphin Main.cpp); older builds and
+    # The Bezel Project use "Dolphin". Standalone Dolphin has no overlay support, so bezels need the core.
+    _s("gc", "Nintendo GameCube", "GC", (".iso", ".gcm", ".gcz", ".rvz", ".ciso", ".wia", ".tgc", ".dol", ".elf", ".m3u"),
+       ("dolphin-emu", "Dolphin", "Ishiiruka"), extra={"note": DOLPHIN_NOTE}),
+    # Bezel art is 4:3, but the Dolphin core's "Widescreen (Wii)" option defaults to enabled: switch it off
+    # per game (setting "dolphin_4_3") so Wii games render 4:3 inside the bezel instead of being squeezed.
+    _s("wii", "Nintendo Wii", "Wii", (".iso", ".wbfs", ".rvz", ".gcz", ".ciso", ".wia", ".wad", ".dol", ".elf", ".m3u"),
+       ("dolphin-emu", "Dolphin", "Ishiiruka"),
+       extra={"note": DOLPHIN_NOTE, "core_options": {"dolphin_widescreen": "disabled"},
+              "core_options_setting": "dolphin_4_3", "core_option_prefix": "dolphin_"}),
     _s("megadrive", "Sega Mega Drive / Genesis", "MegaDrive", (".md", ".gen", ".smd", ".bin", ".68k", ".sgd", ".zip", ".7z"),
        ("Genesis Plus GX", "Genesis Plus GX Wide", "PicoDrive", "BlastEm"), folders=("genesis", "megadrivejp", "genesiswide")),
     _s("mastersystem", "Sega Master System", "MasterSystem", (".sms", ".zip", ".7z"), ("Genesis Plus GX", "PicoDrive", "Gearsystem", "SMS Plus GX")),

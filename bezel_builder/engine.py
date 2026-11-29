@@ -335,6 +335,10 @@ class Engine:
             if cores:
                 plan.ops += raw.plan_game(self.retroarch, cores, g.key,
                                           [(s, oc, h) for s, _, _, oc, h in stems_ok], ctx)
+                copts = g.system.extra.get("core_options")
+                if copts and getattr(st, g.system.extra.get("core_options_setting", ""), False):
+                    plan.ops += raw.plan_core_options(self.retroarch, cores, g.key, [s for s, *_ in stems_ok],
+                                                      copts, g.system.extra.get("core_option_prefix", ""))
             if ds_serial:
                 _, e, png, _, hole = stems_ok[0]
                 if ds_store is not None:
@@ -419,7 +423,8 @@ class Engine:
                 elif op.kind == "overlay-cfg":
                     self.manifest.write_bytes(op.path, op.text.encode(), "overlay-cfg", op.game)
                 elif op.kind == "ra-cfg":
-                    text = op.path.read_text(errors="surrogateescape") if op.path.exists() else ""
+                    # new files can be seeded (per-game core options start from the current options)
+                    text = op.path.read_text(errors="surrogateescape") if op.path.exists() else (op.text or "")
                     new, prev = cfgfile.ra_set(text, op.values)
                     self.manifest.write_bytes(op.path, new.encode(errors="surrogateescape"), "ra-cfg",
                                               op.game, prev)

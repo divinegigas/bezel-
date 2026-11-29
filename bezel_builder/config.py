@@ -29,6 +29,7 @@ class Settings:
     # Manual choices: game key -> {"type": "bezel"|"local"|"none", "key"/"path": ...}
     choices: dict[str, dict] = field(default_factory=dict)
     large_text: bool = False
+    dolphin_4_3: bool = True           # Wii games with a bezel: turn off Wii widescreen so they fit the 4:3 art
     check_updates: bool = True         # look for a new AppImage release on startup
     last_seen_version: str = ""        # to say "Updated to X" once after an update
     # RetroArch cores to write for, per system; empty = every installed core for the system.

@@ -254,3 +254,29 @@ Sources: `RetroDECK/RetroDECK` (5f258d8: `net.retrodeck.retrodeck.yml`, `functio
   overlay .cfg) are readable by RetroDECK's RetroArch and DuckStation.
 - RetroDECK ships its own DuckStation build (`RetroDECK/Duckstation`, tag `preview`); whether that build has the
   border-overlay feature is unverified. Older DuckStation builds simply ignore the `[BorderOverlay]` section.
+
+---
+
+## Addendum: Dolphin (GameCube / Wii) (verified 2026-11-29)
+
+Sources: `dolphin-emu/dolphin` (89799f7), `libretro/dolphin` (a91b1d3), `libretro/libretro-core-info`,
+`thebezelproject/bezelproject-GC` / `-Wii`.
+
+- **Standalone Dolphin can't show a bezel.** It has no border/overlay/bezel setting (`Core/Config/GraphicsSettings.cpp`),
+  and post-processing shaders only get the game frame (`PostProcessing.cpp` binds `samp0`/`samp1` to the source
+  texture; there's no way to load an external image). Graphics mods change the game's own draw calls, not the screen.
+- **RetroArch's Dolphin core works like every other core.** RetroArch draws the overlay.
+- **Core name:** `dolphin_libretro.info` has `corename = "Dolphin"`, but the core reports
+  `library_name = "dolphin-emu"` at runtime (`Source/Core/DolphinLibretro/Main.cpp:200`), and RetroArch names the
+  override folder after the runtime name. The Bezel Project's GC/Wii packs use `Dolphin` (older builds) plus
+  `Ishiiruka`. Bezel Builder writes `dolphin-emu` *and* `Dolphin`.
+- **Bezel art:** GC 1,717 / Wii ~4,570 game bezels (both styles) plus `Nintendo-GameCube` / `Nintendo-Wii` fallbacks.
+  Every one measured has a **4:3** screen opening (~1404x1044).
+- **Wii widescreen:** the core option `dolphin_widescreen` ("Widescreen (Wii)", SYSCONF) defaults to `enabled`, so
+  Wii games render 16:9 and would be squeezed into the 4:3 opening. Bezel Builder writes a per-game options file
+  `config/<core>/<rom>.opt` with `dolphin_widescreen = "disabled"`. RetroArch uses a game's `.opt` *instead of* the
+  normal core options, so the file is seeded with the user's current `dolphin_*` options (per-core `.opt`, else
+  `retroarch-core-options.cfg`) to keep them. This is optional (Settings → Matching).
+- GameCube: the widescreen hack (`dolphin_widescreen_hack`) is off by default, so games are 4:3 and need nothing.
+- In RetroDECK / ES-DE, the GameCube and Wii systems default to standalone Dolphin; choose the RetroArch Dolphin
+  core as the alternative emulator to get bezels.

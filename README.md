@@ -8,6 +8,8 @@ bezel, and writes each emulator's own per-game config. It doesn't depend on any 
 or ES-DE files are modified, so it keeps working whichever frontend launches the game.
 
 - **RetroArch**: per-game overrides in `config/<core>/<rom>.cfg`, written for every installed core that runs the system.
+- **GameCube / Wii**: through RetroArch's Dolphin core. Standalone Dolphin has no way to show bezels. Wii games are
+  switched to 4:3 per game so they fit the bezel art (optional).
 - **DuckStation**: the native `[BorderOverlay]` in `gamesettings/<SERIAL>.ini`. PS1 serials are read from the disc
   (cue/bin, iso, chd, pbp, m3u) and mapped to exact Redump names via DuckStation's game database.
 - **Safe**: everything is written inside your home folder, pre-existing configs are backed up, and every change is

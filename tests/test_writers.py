@@ -195,3 +195,68 @@ def test_libretro_directory_from_config(engine, retroarch, home):
     cfg.write_text(cfg.read_text() + f'libretro_directory = "{custom}"\n')
     from bezel_builder.writers.retroarch import installed_cores
     assert retroarch.cores_dir == custom and installed_cores(retroarch) == {"Snes9x"}
+
+
+def test_dolphin_core_writes_both_runtime_names(engine, retroarch, roms):
+    """dolphin_libretro's .info says "Dolphin" but it reports library_name "dolphin-emu" at runtime."""
+    (roms / "gc").mkdir()
+    (roms / "gc" / "Super Mario Sunshine (USA).rvz").write_bytes(b"\0")
+    (retroarch.cores_dir / "dolphin_libretro.so").write_bytes(b"")
+    (retroarch.info_dir / "dolphin_libretro.info").write_text('corename = "Dolphin"\n')
+    from bezel_builder.sources.bezelproject import LocalSource
+    from tests.conftest import FIX
+    import shutil
+    gcdir = engine.data_root.parent / "gcbezels/GC"
+    gcdir.mkdir(parents=True)
+    shutil.copy(FIX / "bezels/retroarch/overlay/GameBezels/SNES/Super Mario World (USA).png",
+                gcdir / "Super Mario Sunshine (USA).png")
+    engine.sources = {"theme": LocalSource(gcdir.parent, id="theme")}
+    engine._indexes.clear()
+    engine.scan()
+    engine.match_all()
+    plan = engine.plan(games=[g for g in engine.games if g.system.key == "gc"])
+    cores = {op.path.parent.name for op in plan.ops if op.kind == "ra-cfg"}
+    assert cores == {"dolphin-emu", "Dolphin"}
+
+
+def _wii_setup(engine, retroarch, roms):
+    import shutil
+    from bezel_builder.sources.bezelproject import LocalSource
+    from tests.conftest import FIX
+    (roms / "wii").mkdir()
+    (roms / "wii" / "Mario Kart Wii (USA) (En,Fr,Es).rvz").write_bytes(b"\0")
+    (retroarch.cores_dir / "dolphin_libretro.so").write_bytes(b"")
+    (retroarch.info_dir / "dolphin_libretro.info").write_text('corename = "Dolphin"\n')
+    (retroarch.root / "retroarch-core-options.cfg").write_text(
+        'dolphin_renderer = "vulkan"\ndolphin_efb_scale = "x3"\ndolphin_widescreen = "enabled"\n'
+        'snes9x_overclock = "disabled"\n')
+    wdir = engine.data_root.parent / "wiibezels/Wii"
+    wdir.mkdir(parents=True)
+    shutil.copy(FIX / "bezels/retroarch/overlay/GameBezels/SNES/Super Mario World (USA).png",
+                wdir / "Mario Kart Wii (USA) (En,Fr,Es).png")
+    engine.sources = {"theme": LocalSource(wdir.parent, id="theme")}
+    engine._indexes.clear()
+    engine.scan()
+    engine.match_all()
+    return [g for g in engine.games if g.system.key == "wii"]
+
+
+def test_wii_games_switched_to_4_3_keeping_other_options(engine, retroarch, roms):
+    games = _wii_setup(engine, retroarch, roms)
+    counts = engine.apply(engine.plan(games=games))
+    assert counts["errors"] == 0
+    for core in ("dolphin-emu", "Dolphin"):
+        opt = cfgfile.ra_parse((retroarch.overrides_dir / core / "Mario Kart Wii (USA) (En,Fr,Es).opt").read_text())
+        assert opt["dolphin_widescreen"] == "disabled"
+        assert opt["dolphin_renderer"] == "vulkan" and opt["dolphin_efb_scale"] == "x3"   # user's options kept
+        assert "snes9x_overclock" not in opt                                            # other cores' not copied
+    engine.undo_all()
+    assert not (retroarch.overrides_dir / "Dolphin").exists()
+
+
+def test_wii_4_3_can_be_turned_off(engine, retroarch, roms):
+    games = _wii_setup(engine, retroarch, roms)
+    engine.settings.dolphin_4_3 = False
+    plan = engine.plan(games=games)
+    assert not [op for op in plan.ops if op.path.suffix == ".opt"]
+    assert [op for op in plan.ops if op.path.suffix == ".cfg" and op.kind == "ra-cfg"]

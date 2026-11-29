@@ -273,6 +273,11 @@ class DetailPanel(QFrame):
         for w in (self.status_head, self.status_target, self.status_note):
             sc.addWidget(w)
         lay.addWidget(self.status_card)
+        self.system_note = QLabel("")
+        self.system_note.setObjectName("Dim")
+        self.system_note.setWordWrap(True)
+        self.system_note.setTextFormat(Qt.RichText)
+        lay.addWidget(self.system_note)
 
         # --- choose another
         lab = QLabel("CHOOSE A DIFFERENT BEZEL")
@@ -422,6 +427,10 @@ class DetailPanel(QFrame):
             self._badge("Your choice")
         self.badges.addStretch(1)
         self.badge_row.setVisible(self.badges.count() > 1)
+        note = game.system.extra.get("note", "")
+        self.system_note.setText(f"<span style='color:{theme.STATUS_COLORS['fuzzy']}'>ⓘ</span>&nbsp; {note}"
+                                 if note else "")
+        self.system_note.setVisible(bool(note))
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)

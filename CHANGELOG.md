@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- **GameCube and Wii bezels** through RetroArch's Dolphin core. Overrides are written for both names the core
+  goes by (`dolphin-emu`, `Dolphin`) plus Ishiiruka. Standalone Dolphin can't display bezels; GC/Wii games show
+  a note explaining how to switch to the RetroArch core in RetroDECK / ES-DE.
+- **Wii games fit the frame:** the Dolphin core runs Wii games in widescreen by default, which would squeeze them
+  into the 4:3 bezel. Games that get a bezel are switched to 4:3 (your other Dolphin settings are kept).
+  Optional: Settings → Matching.
+- More GC/Wii file types recognised (.wia, .tgc, .wad, .dol, .elf, .m3u).
+
 ## 0.2.5
 
 - **RetroDECK support.** RetroArch and DuckStation are found by working back from your ROM folder: Bezel Builder

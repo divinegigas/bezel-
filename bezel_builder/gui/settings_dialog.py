@@ -149,6 +149,12 @@ class SettingsDialog(QDialog):
         self.lowconf.setValue(settings.low_confidence_below)
         self.lowconf.setSuffix(" %")
         f.addRow("'Low confidence' means below", self.lowconf)
+        self.dolphin43 = QCheckBox("Wii: switch games with a bezel to 4:3 so they fit the frame")
+        self.dolphin43.setToolTip("Bezel art has a 4:3 screen. Wii games default to widescreen in RetroArch's "
+                                  "Dolphin core and would be squeezed; this turns Wii widescreen off for those games "
+                                  "only (your other Dolphin options are kept).")
+        self.dolphin43.setChecked(settings.dolphin_4_3)
+        f.addRow("", self.dolphin43)
         tabs.addTab(w, "Matching")
 
         # ---- Systems
@@ -189,4 +195,5 @@ class SettingsDialog(QDialog):
         s.fallback = self.fallback.currentData()
         s.min_fuzzy_score = self.minfuzzy.value()
         s.low_confidence_below = self.lowconf.value()
+        s.dolphin_4_3 = self.dolphin43.isChecked()
         s.disabled_systems = sorted(k for k, cb in self.sys_boxes.items() if not cb.isChecked())

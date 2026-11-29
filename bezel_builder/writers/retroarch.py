@@ -8,6 +8,7 @@ scale/aspect values that would otherwise bleed through.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -37,6 +38,14 @@ KNOWN_CORES = {
     "fuse": "Fuse", "81": "81", "hatari": "Hatari", "cap32": "Caprice32", "vecx": "vecx", "gpsp": "gpSP",
     "vbam": "VBA-M", "vba_next": "VBA Next", "mednafen_gba": "Beetle GBA", "quicknes": "QuickNES",
     "smsplus": "SMS Plus GX", "fbalpha2012": "FB Alpha 2012", "mame2010": "MAME 2010",
+    "dolphin": "dolphin-emu", "ishiiruka": "Ishiiruka",
+}
+
+# Cores whose .info "corename" differs from the library_name they report at runtime (which is what
+# RetroArch names the override folder after). Every name listed is written.
+RUNTIME_ALIASES = {
+    "Dolphin": ("dolphin-emu", "Dolphin"),
+    "dolphin-emu": ("dolphin-emu", "Dolphin"),
 }
 
 COMMON = {
@@ -73,7 +82,8 @@ def installed_cores(ra: RetroArchPaths) -> set[str] | None:
                     continue
                 if name:
                     break
-            out.add(name or KNOWN_CORES.get(base, base))
+            name = name or KNOWN_CORES.get(base, base)
+            out.update(RUNTIME_ALIASES.get(name, (name,)))
     return out or None
 
 
@@ -115,6 +125,40 @@ def plan_game(ra: RetroArchPaths, cores: list[str], game_key: str,
         for core in cores:
             ops.append(PlannedOp(ra.overrides_dir / core / f"{stem}.cfg", "ra-cfg", game_key, "retroarch",
                                  values=vals, note=core))
+    return ops
+
+
+def core_options_snapshot(ra: RetroArchPaths, core: str, prefix: str) -> str:
+    """The core's current options (per-core .opt if present, else the global core options file),
+    used to seed a per-game .opt: RetroArch uses a game's .opt *instead of* the normal options, so a
+    file with only our key would reset every other option of that core for that game."""
+    from ..cfgfile import ra_parse
+    from ..paths import read_cfg_value
+    sources = [ra.overrides_dir / core / f"{core}.opt"]
+    cop = read_cfg_value(ra.config_file, "core_options_path")
+    if cop and cop not in ("default", ""):
+        sources.append(Path(os.path.expanduser(cop)))
+    sources.append(ra.root / "retroarch-core-options.cfg")
+    for src in sources:
+        try:
+            vals = ra_parse(src.read_text(errors="replace"))
+        except OSError:
+            continue
+        lines = [f'{k} = "{v}"' for k, v in vals.items() if k.startswith(prefix)]
+        if lines:
+            return "\n".join(lines) + "\n"
+    return ""
+
+
+def plan_core_options(ra: RetroArchPaths, cores: list[str], game_key: str, stems: list[str],
+                      options: dict[str, str], prefix: str) -> list[PlannedOp]:
+    """Per-game core options (``config/<core>/<rom>.opt``), seeded from the current options."""
+    ops = []
+    for core in cores:
+        seed = core_options_snapshot(ra, core, prefix)
+        for stem in stems:
+            ops.append(PlannedOp(ra.overrides_dir / core / f"{stem}.opt", "ra-cfg", game_key, "retroarch",
+                                 values=dict(options), text=seed, note=f"{core} options"))
     return ops
 
 
