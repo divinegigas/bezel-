@@ -295,6 +295,8 @@ class MainWindow(QMainWindow):
         self.system_list.setItemDelegate(SystemDelegate(k, self.system_list))
         self.system_list.setMouseTracking(True)
         self.system_list.currentRowChanged.connect(self._system_changed)
+        self.system_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.system_list.customContextMenuRequested.connect(self._system_menu)
         sl.addWidget(self.system_list, 1)
 
         lab = QLabel("MATCH STATUS")
@@ -375,10 +377,17 @@ class MainWindow(QMainWindow):
         self.update_banner = UpdateBanner(k)
         self.update_banner.update_clicked.connect(self.install_update)
         cl.addWidget(self.update_banner)
+        srow = QHBoxLayout()
         self.summary = QLabel("")
         self.summary.setObjectName("Summary")
         self.summary.setTextFormat(Qt.RichText)
-        cl.addWidget(self.summary)
+        srow.addWidget(self.summary, 1)
+        self.btn_system_toggle = QPushButton()
+        self.btn_system_toggle.setObjectName("Ghost")
+        self.btn_system_toggle.clicked.connect(self._toggle_current_system)
+        self.btn_system_toggle.hide()
+        srow.addWidget(self.btn_system_toggle)
+        cl.addLayout(srow)
 
         self.stack = QStackedWidget()
         self.model = GameModel(self.engine, self.thumbs, self)
@@ -391,7 +400,9 @@ class MainWindow(QMainWindow):
         self.grid.setResizeMode(QListView.Adjust)
         self.grid.setMovement(QListView.Static)
         self.grid.setUniformItemSizes(True)
-        self.grid.setSelectionMode(QListView.SingleSelection)
+        self.grid.setSelectionMode(QListView.ExtendedSelection)     # Ctrl/Shift-click, Ctrl+A
+        self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.grid.customContextMenuRequested.connect(self._grid_menu)
         self.grid.setMouseTracking(True)
         self.grid.setVerticalScrollMode(QListView.ScrollPerPixel)
         self.grid.verticalScrollBar().setSingleStep(int(24 * k))
@@ -399,6 +410,7 @@ class MainWindow(QMainWindow):
         self.grid.setItemDelegate(self.delegate)
         self.grid.setModel(self.proxy)
         self.grid.selectionModel().currentChanged.connect(self._current_changed)
+        self.grid.selectionModel().selectionChanged.connect(lambda *_: self._selection_changed())
         self.grid.verticalScrollBar().valueChanged.connect(lambda _: self._scroll_timer.start())
         self._scroll_timer = QTimer(self, singleShot=True, interval=120)
         self._scroll_timer.timeout.connect(self._refresh_visible_thumbs)
@@ -410,6 +422,7 @@ class MainWindow(QMainWindow):
         # ---- detail
         self.detail = DetailPanel(self.engine, self.thumbs, k)
         self.detail.choice_changed.connect(self._choice_changed)
+        self.detail.bulk_requested.connect(self._bulk)
         split = QSplitter(Qt.Horizontal)
         split.addWidget(centre)
         split.addWidget(self.detail)
@@ -591,19 +604,26 @@ class MainWindow(QMainWindow):
         it.setData(Qt.UserRole, None)
         it.setData(COUNT_ROLE, sum(counts.values()))
         self.system_list.addItem(it)
+        off = set(self.engine.settings.no_bezel_systems)
+        cur = self.system_list.property("current_key")
         for key in dict.fromkeys(g.system.key for g in self.engine.games):
             it = QListWidgetItem(names[key])
             it.setData(Qt.UserRole, key)
-            it.setData(COUNT_ROLE, counts[key])
-            it.setToolTip(names[key])
+            it.setData(COUNT_ROLE, "off" if key in off else counts[key])
+            it.setToolTip(f"{names[key]}: bezels turned off (right-click to turn on)" if key in off
+                          else f"{names[key]} (right-click for options)")
             self.system_list.addItem(it)
-        self.system_list.setCurrentRow(0)
+        row = next((i for i in range(self.system_list.count())
+                    if self.system_list.item(i).data(Qt.UserRole) == cur), 0)
+        self.system_list.setCurrentRow(row)
         self.system_list.blockSignals(False)
 
     # ================================================================ filtering
     def _system_changed(self, row: int) -> None:
         it = self.system_list.item(row)
         key = it.data(Qt.UserRole) if it else None
+        self.system_list.setProperty("current_key", key)
+        self._update_system_toggle(key)
         self.proxy.set(systems=None if key is None else {key})
         self._after_filter()
 
@@ -654,7 +674,7 @@ class MainWindow(QMainWindow):
             b.setText(f"{theme.STATUS_LABELS[cat]}   {cats[cat]}")
         games = self._visible_games()
         ready = [g for g in games if eng.matches.get(g.key) and eng.matches[g.key].entry]
-        review = sum(1 for g in scope if eng.matches.get(g.key) and
+        review = sum(1 for g in scope if eng.matches.get(g.key) and not eng.matches[g.key].deliberate and
                      (eng.matches[g.key].category in ("fuzzy", "fallback", "none") or
                       eng.matches[g.key].score < eng.settings.low_confidence_below))
         applied = self.model.applied_keys()
@@ -667,11 +687,111 @@ class MainWindow(QMainWindow):
             parts.append(f"<span style='color:{theme.STATUS_COLORS['fuzzy']}'>{review} worth a look</span>")
         self.summary.setText("  ·  ".join(parts))
         n = len(ready)
-        self.btn_apply.setText(f" Apply {n} bezel{'s' if n != 1 else ''}" if n else " Apply bezels")
-        self.btn_apply.setEnabled(bool(n) and not self.busy)
+        to_remove = sum(1 for g in games if g.key in applied and not (
+            eng.matches.get(g.key) and eng.matches[g.key].entry))
+        if n:
+            self.btn_apply.setText(f" Apply {n} bezel{'s' if n != 1 else ''}")
+        elif to_remove:
+            self.btn_apply.setText(" Apply changes")
+        else:
+            self.btn_apply.setText(" Apply bezels")
+        self.btn_apply.setEnabled(bool(n or to_remove) and not self.busy)
+
+    def _selected_games(self):
+        return [i.data(GameRole) for i in self.grid.selectionModel().selectedIndexes()]
 
     def _current_changed(self, cur, _prev) -> None:
+        if len(self.grid.selectionModel().selectedIndexes()) > 1:
+            return
         self.detail.show_game(cur.data(GameRole) if cur.isValid() else None)
+
+    def _selection_changed(self) -> None:
+        games = self._selected_games()
+        if len(games) > 1:
+            self.detail.show_bulk(games)
+        else:
+            cur = self.grid.currentIndex()
+            g = games[0] if games else (cur.data(GameRole) if cur.isValid() else None)
+            if g is not self.detail.game:
+                self.detail.show_game(g)
+
+    def _after_bulk_change(self, games, title: str, body: str) -> None:
+        self.engine.settings.save()
+        self.model.refresh_all()
+        self._fill_systems()
+        self._filters_changed()
+        games_sel = self._selected_games()
+        if len(games_sel) > 1:
+            self.detail.show_bulk(games_sel)
+        else:   # refresh the single game's panel even if it's the same game
+            cur = self.grid.currentIndex()
+            self.detail.show_game(games_sel[0] if games_sel else (cur.data(GameRole) if cur.isValid() else None))
+        self.toast.show_message(title, body, "info", 6000)
+
+    def _bulk(self, games, none: bool) -> None:
+        self.engine.set_choice_many(games, none=none)
+        n = len(games)
+        self._after_bulk_change(games, f"{n} game{'s' if n != 1 else ''}: " +
+                                ("no bezel" if none else "back to automatic"),
+                                "Press Apply to write the change" +
+                                (" (installed bezels are removed)." if none else "."))
+
+    def _set_system(self, key: str, enabled: bool) -> None:
+        affected = self.engine.set_system_bezels(key, enabled)
+        name = affected[0].system.name if affected else key
+        self._after_bulk_change(affected, f"Bezels {'on' if enabled else 'off'} for {name}",
+                                "Press Apply to " + ("install them." if enabled else
+                                                     "remove any that are already installed."))
+        self._update_system_toggle(key)
+
+    def _update_system_toggle(self, key) -> None:
+        if key is None:
+            self.btn_system_toggle.hide()
+            return
+        name = next((g.system.name for g in self.engine.games if g.system.key == key), key)
+        off = key in self.engine.settings.no_bezel_systems
+        self.btn_system_toggle.setText(f" Turn bezels back on for {name}" if off else f" Turn off bezels for {name}")
+        self.btn_system_toggle.setIcon(icons.icon("reset" if off else "ban",
+                                                  theme.ACCENT_HOVER if off else theme.TEXT_DIM))
+        self.btn_system_toggle.show()
+
+    def _toggle_current_system(self) -> None:
+        key = self.system_list.property("current_key")
+        if key:
+            self._set_system(key, key in self.engine.settings.no_bezel_systems)
+
+    def _system_menu(self, pos) -> None:
+        it = self.system_list.itemAt(pos)
+        key = it.data(Qt.UserRole) if it else None
+        if not key:
+            return
+        off = key in self.engine.settings.no_bezel_systems
+        menu = QMenu(self)
+        if off:
+            menu.addAction(icons.icon("reset", theme.TEXT_DIM), f"Turn bezels back on for {it.text()}",
+                           lambda: self._set_system(key, True))
+        else:
+            menu.addAction(icons.icon("ban", theme.DANGER), f"Turn off bezels for {it.text()}",
+                           lambda: self._set_system(key, False))
+        menu.exec(self.system_list.viewport().mapToGlobal(pos))
+
+    def _grid_menu(self, pos) -> None:
+        idx = self.grid.indexAt(pos)
+        if idx.isValid() and not self.grid.selectionModel().isSelected(idx):
+            self.grid.setCurrentIndex(idx)
+        games = self._selected_games()
+        if not games:
+            return
+        n = len(games)
+        what = games[0].display_title if n == 1 else f"{n} games"
+        menu = QMenu(self)
+        menu.addAction(icons.icon("ban", theme.DANGER), f"No bezel for {what}", lambda: self._bulk(games, True))
+        if any(g.key in self.engine.settings.choices for g in games):
+            menu.addAction(icons.icon("reset", theme.TEXT_DIM), "Reset to automatic match",
+                           lambda: self._bulk(games, False))
+        menu.addSeparator()
+        menu.addAction("Select all in view  (Ctrl+A)", self.grid.selectAll)
+        menu.exec(self.grid.viewport().mapToGlobal(pos))
 
     def _choice_changed(self, key: str) -> None:
         self.model.refresh_game(key)

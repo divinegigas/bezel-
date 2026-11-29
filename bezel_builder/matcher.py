@@ -109,6 +109,7 @@ class Match:
     entry: BezelEntry | None
     alternatives: list[tuple[BezelEntry, int]] = field(default_factory=list)
     note: str = ""
+    deliberate: bool = False      # the user chose "no bezel" (game or whole system): nothing to review
 
     @property
     def category(self) -> str:

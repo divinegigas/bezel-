@@ -260,3 +260,44 @@ def test_wii_4_3_can_be_turned_off(engine, retroarch, roms):
     plan = engine.plan(games=games)
     assert not [op for op in plan.ops if op.path.suffix == ".opt"]
     assert [op for op in plan.ops if op.path.suffix == ".cfg" and op.kind == "ra-cfg"]
+
+
+def test_turn_off_system_keeps_others_and_reverts_on_apply(engine, retroarch):
+    engine.apply(run(engine))
+    snes = retroarch.overrides_dir / "Snes9x" / "Super Mario World (USA).cfg"
+    psx = retroarch.overrides_dir / "SwanStation" / "Crash Bandicoot (USA).cfg"
+    assert snes.exists() and psx.exists()
+    affected = engine.set_system_bezels("snes", enabled=False)
+    assert affected and all(engine.matches[g.key].category == "none" for g in affected)
+    assert all("turned off" in engine.matches[g.key].note for g in affected)
+    plan = engine.plan()
+    assert str(snes) in plan.stale and str(psx) not in plan.stale
+    engine.apply(plan)
+    assert not snes.exists() and psx.exists()                      # SNES removed, PS1 untouched
+    engine.set_system_bezels("snes", enabled=True)
+    engine.apply(engine.plan())
+    assert snes.exists()
+
+
+def test_bulk_no_bezel_and_reset(engine):
+    engine.scan()
+    engine.match_all()
+    psx = [g for g in engine.games if g.system.key == "psx"][:3]
+    engine.set_choice_many(psx, none=True)
+    assert all(engine.matches[g.key].category == "none" for g in psx)
+    engine.set_choice_many(psx, none=False)
+    assert all(g.key not in engine.settings.choices for g in psx)
+    assert all(engine.matches[g.key].category != "none" for g in psx)
+
+
+def test_game_choice_wins_over_system_off(engine):
+    engine.scan()
+    engine.match_all()
+    g = next(g for g in engine.games if g.title == "Super Mario World (USA)")
+    entry = engine.matches[g.key].entry
+    engine.set_system_bezels("snes", enabled=False)
+    assert engine.matches[g.key].category == "none"
+    engine.set_choice(g, entry)
+    assert engine.matches[g.key].status == "manual"                 # the one game keeps its bezel
+    other = next(x for x in engine.games if x.system.key == "snes" and x is not g)
+    assert engine.matches[other.key].category == "none"

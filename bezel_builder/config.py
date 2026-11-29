@@ -25,7 +25,8 @@ class Settings:
     fallback: str = "system"           # "system" | "none": what to use when no game bezel matches
     min_fuzzy_score: int = 86          # below this a fuzzy candidate is rejected
     low_confidence_below: int = 92     # GUI "low confidence" filter threshold
-    disabled_systems: list[str] = field(default_factory=list)
+    disabled_systems: list[str] = field(default_factory=list)       # not scanned at all
+    no_bezel_systems: list[str] = field(default_factory=list)       # listed, but never get a bezel
     # Manual choices: game key -> {"type": "bezel"|"local"|"none", "key"/"path": ...}
     choices: dict[str, dict] = field(default_factory=dict)
     large_text: bool = False

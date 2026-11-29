@@ -168,11 +168,15 @@ class Engine:
                 e = oidx.by_lower.get(m.entry.name.lower())
                 if e:
                     m.alternatives.insert(0, (e, m.score))
+        if g.system.key in st.no_bezel_systems:   # system switched off (a game's own choice still wins)
+            m = matcher.Match(matcher.NONE, 0, None, m.alternatives,
+                              note=f"bezels turned off for {g.system.name}", deliberate=True)
         choice = st.choices.get(g.key)
         if choice:
             chosen = self.entry_from_choice(choice, g)
             if choice.get("type") == "none":
-                m = matcher.Match(matcher.NONE, 0, None, m.alternatives, note="no bezel (your choice)")
+                m = matcher.Match(matcher.NONE, 0, None, m.alternatives, note="no bezel (your choice)",
+                                  deliberate=True)
             elif chosen:
                 m = matcher.Match(matcher.MANUAL, 100, chosen, m.alternatives, note="chosen by you")
         self.matches[g.key] = m
@@ -200,6 +204,23 @@ class Engine:
                     if e.path == choice.get("path"):
                         return e
         return None
+
+    def set_choice_many(self, games, none: bool) -> None:
+        """Bulk: 'no bezel' (none=True) or back to the automatic match (none=False)."""
+        for g in games:
+            self.set_choice(g, None, none=none)
+
+    def set_system_bezels(self, system_key: str, enabled: bool) -> list[Game]:
+        """Turn bezels off/on for a whole system. Returns the affected games (re-matched)."""
+        lst = self.settings.no_bezel_systems
+        if enabled and system_key in lst:
+            lst.remove(system_key)
+        elif not enabled and system_key not in lst:
+            lst.append(system_key)
+        affected = [g for g in self.games if g.system.key == system_key]
+        for g in affected:
+            self.match_game(g)
+        return affected
 
     def set_choice(self, g: Game, entry: BezelEntry | None, none: bool = False) -> None:
         if none:

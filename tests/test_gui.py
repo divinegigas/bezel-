@@ -150,3 +150,51 @@ def test_updated_toast_once(qapp, window, monkeypatch):
     w.toast.hide()
     w._announce_update()                      # second launch: nothing to announce
     assert not w.toast.isVisible() and w.engine.settings.last_seen_version == __version__
+
+
+def test_multi_select_bulk_no_bezel(qapp, window):
+    from PySide6.QtCore import QItemSelectionModel
+    w = window
+    sm = w.grid.selectionModel()
+    rows = [r for r in range(w.proxy.rowCount()) if w.proxy.index(r, 0).data(GameRole).system.key == "psx"][:3]
+    sm.clearSelection()
+    for r in rows:
+        sm.select(w.proxy.index(r, 0), QItemSelectionModel.Select)
+    qapp.processEvents()
+    assert w.detail.bulk.isVisibleTo(w.detail) and "3 games selected" in w.detail.bulk_title.text()
+    games = w._selected_games()
+    w.detail.bulk_none.click()
+    assert all(w.engine.matches[g.key].category == "none" for g in games)
+    w._bulk(games, none=False)
+    assert all(g.key not in w.engine.settings.choices for g in games)
+
+
+def test_system_toggle_off_and_on(qapp, window):
+    w = window
+    row = next(i for i in range(w.system_list.count()) if w.system_list.item(i).data(0x0100) == "snes")
+    w.system_list.setCurrentRow(row)
+    assert w.btn_system_toggle.isVisibleTo(w) and "Turn off bezels for Super Nintendo" in w.btn_system_toggle.text()
+    w.btn_system_toggle.click()
+    assert "snes" in w.engine.settings.no_bezel_systems
+    snes = [g for g in w.engine.games if g.system.key == "snes"]
+    psx = [g for g in w.engine.games if g.system.key == "psx"]
+    assert all(w.engine.matches[g.key].category == "none" for g in snes)
+    assert any(w.engine.matches[g.key].entry for g in psx)                    # other systems untouched
+    item = next(w.system_list.item(i) for i in range(w.system_list.count())
+                if w.system_list.item(i).data(0x0100) == "snes")
+    assert item.data(0x0101) == "off"
+    assert "back on" in w.btn_system_toggle.text()
+    w.btn_system_toggle.click()
+    assert "snes" not in w.engine.settings.no_bezel_systems
+    assert any(w.engine.matches[g.key].entry for g in snes)
+
+
+def test_apply_enabled_to_remove_installed(qapp, window):
+    w = window
+    w.engine.apply(w.engine.plan())
+    w.model.refresh_all()
+    row = next(i for i in range(w.system_list.count()) if w.system_list.item(i).data(0x0100) == "snes")
+    w.system_list.setCurrentRow(row)
+    w.btn_system_toggle.click()
+    assert w.btn_apply.isEnabled() and "Apply changes" in w.btn_apply.text()
+    w.engine.undo_all()

@@ -125,7 +125,9 @@ class GameFilter(QSortFilterProxyModel):
         if cat not in self.categories:
             return False
         if self.low_only:
-            low = cat in ("fuzzy", "fallback", "none") or (idx.data(ScoreRole) or 0) < self.low_threshold
+            m = idx.data(MatchRole)
+            low = (cat in ("fuzzy", "fallback", "none") or (idx.data(ScoreRole) or 0) < self.low_threshold) \
+                and not (m is not None and m.deliberate)
             if not low:
                 return False
         if self.text:
@@ -199,7 +201,10 @@ class CardDelegate(QStyledItemDelegate):
             f.setPointSizeF(f.pointSizeF() * 0.95)
             p.setFont(f)
             m = index.data(MatchRole)
-            msg = "No bezel" if (m is None or m.entry is None) else "Loading…"
+            if m is not None and m.deliberate:
+                msg = "Turned off" if "turned off" in m.note else "No bezel (your choice)"
+            else:
+                msg = "No bezel" if (m is None or m.entry is None) else "Loading…"
             p.drawText(tr, Qt.AlignCenter, msg)
         p.restore()
 
@@ -303,12 +308,13 @@ class SystemDelegate(QStyledItemDelegate):
         if count:
             bp = QPainterPath()
             bp.addRoundedRect(br, bh / 2, bh / 2)
-            p.fillPath(bp, QColor(theme.BG if sel else theme.SURFACE_3))
+            p.fillPath(bp, QColor("#3a1d24") if count == "off" else QColor(theme.BG if sel else theme.SURFACE_3))
             p.setFont(f)
-            p.setPen(QColor(theme.TEXT_DIM))
+            p.setPen(QColor(theme.DANGER if count == "off" else theme.TEXT_DIM))
             p.drawText(br, Qt.AlignCenter, count)
         p.setFont(option.font)
-        p.setPen(QColor(theme.TEXT if sel else theme.TEXT_DIM))
+        off = count == "off"
+        p.setPen(QColor(theme.TEXT_FAINT if off else (theme.TEXT if sel else theme.TEXT_DIM)))
         tr = QRectF(r.x() + 12 * k, r.y(), br.x() - r.x() - 18 * k, r.height())
         p.drawText(tr, Qt.AlignVCenter | Qt.AlignLeft,
                    QFontMetrics(option.font).elidedText(index.data(Qt.DisplayRole), Qt.ElideRight, int(tr.width())))

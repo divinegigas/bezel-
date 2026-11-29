@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1
+
+- **Turn bezels off for a whole system.** Select it in the sidebar and click *Turn off bezels for …* above the grid
+  (or right-click the system). Its games stay listed as "Turned off"; the next Apply removes any bezels already
+  installed for them, and other systems are untouched. Same button to turn them back on. A bezel you pick for one
+  game still applies even when its system is off.
+- **Bulk "No bezel".** Ctrl-click / Shift-click (Ctrl+A for everything in view) to select several games; the side
+  panel offers *No bezel for these* and *Reset to automatic match*. Also on the grid's right-click menu.
+- Games you switched off no longer count as "worth a look" or show under *Needs review only*.
+- *Apply* stays available when there are installed bezels to remove.
+
 ## 0.3.0
 
 - **GameCube and Wii bezels** through RetroArch's Dolphin core. Overrides are written for both names the core

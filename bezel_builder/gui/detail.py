@@ -168,6 +168,11 @@ def _wrap2(text: str, fm: QFontMetrics, width: float) -> list[str]:
 
 
 def _explain(m) -> str:
+    if m.deliberate and "turned off" in m.note:
+        return (f"Bezels are {m.note}. Pick a bezel below to give this game one anyway, "
+                "or turn the system back on above the grid.")
+    if m.deliberate:
+        return "You chose no bezel for this game."
     return {
         "exact": "The file name matches a Bezel Project bezel exactly.",
         "serial": "Identified from the disc's serial number.",
@@ -181,6 +186,7 @@ def _explain(m) -> str:
 
 class DetailPanel(QFrame):
     choice_changed = Signal(str)   # game key
+    bulk_requested = Signal(list, bool)   # games, none (True = no bezel, False = back to automatic)
 
     def __init__(self, engine, thumbs, scale: float = 1.0):
         super().__init__()
@@ -232,6 +238,38 @@ class DetailPanel(QFrame):
         self.placeholder.setAlignment(Qt.AlignCenter)
         self.placeholder.setWordWrap(True)
         lay.addWidget(self.placeholder)
+        # --- bulk view (several games selected)
+        self.bulk = QFrame()
+        self.bulk.setObjectName("StatusCard")
+        bl = QVBoxLayout(self.bulk)
+        bl.setContentsMargins(int(16 * k), int(14 * k), int(16 * k), int(16 * k))
+        bl.setSpacing(int(8 * k))
+        self.bulk_title = QLabel("")
+        self.bulk_title.setObjectName("DetailTitle")
+        bl.addWidget(self.bulk_title)
+        self.bulk_info = QLabel("")
+        self.bulk_info.setObjectName("Dim")
+        self.bulk_info.setWordWrap(True)
+        self.bulk_info.setTextFormat(Qt.RichText)
+        bl.addWidget(self.bulk_info)
+        self.bulk_none = QPushButton(" No bezel for these")
+        self.bulk_none.setObjectName("Danger")
+        self.bulk_none.setIcon(icons.icon("ban", theme.DANGER))
+        self.bulk_none.clicked.connect(lambda: self.bulk_requested.emit(self._bulk_games, True))
+        bl.addWidget(self.bulk_none)
+        self.bulk_auto = QPushButton(" Reset to automatic match")
+        self.bulk_auto.setIcon(icons.icon("reset", theme.TEXT_DIM))
+        self.bulk_auto.clicked.connect(lambda: self.bulk_requested.emit(self._bulk_games, False))
+        bl.addWidget(self.bulk_auto)
+        hint = QLabel("Ctrl-click or Shift-click to change the selection; Ctrl+A selects every game in view. "
+                      "Changes are written the next time you press Apply.")
+        hint.setObjectName("Faint")
+        hint.setWordWrap(True)
+        bl.addWidget(hint)
+        lay.addWidget(self.bulk)
+        self.bulk.hide()
+        self._bulk_games: list = []
+
         self.content = QWidget()
         lay.addWidget(self.content)
         lay_outer = lay
@@ -405,6 +443,7 @@ class DetailPanel(QFrame):
         self._set_enabled(game is not None)
         self.action_bar.hide()
         self._clear_badges()
+        self.bulk.hide()
         self.placeholder.setVisible(game is None)
         self.content.setVisible(game is not None)
         self.preview.setVisible(game is not None)
@@ -439,6 +478,27 @@ class DetailPanel(QFrame):
         self.selected_entry = m.entry if m else None
         self._update_status()
         self._update_preview()
+
+    def show_bulk(self, games: list) -> None:
+        """Several games selected: bulk actions instead of a single game's details."""
+        from collections import Counter
+        self.game = None
+        self._bulk_games = list(games)
+        self._preview_gen += 1
+        self.action_bar.hide()
+        for w in (self.placeholder, self.content, self.preview, self.preview_caption, self.btn_shot):
+            w.hide()
+        n = len(games)
+        self.bulk_title.setText(f"{n} games selected")
+        systems = Counter(g.system.name for g in games)
+        cats = Counter(self.engine.matches[g.key].category for g in games if g.key in self.engine.matches)
+        lines = [", ".join(f"{c} {name}" for name, c in systems.most_common(4))
+                 + (" …" if len(systems) > 4 else "")]
+        lines.append(" · ".join(f"<span style='color:{theme.STATUS_COLORS[c]}'>●</span> {cats[c]} "
+                                f"{theme.STATUS_LABELS[c].lower()}" for c in theme.STATUS_LABELS if cats[c]))
+        self.bulk_info.setText("<br>".join(lines))
+        self.bulk_auto.setEnabled(any(g.key in self.engine.settings.choices for g in games))
+        self.bulk.show()
 
     def _current(self):
         return self.engine.matches.get(self.game.key) if self.game else None
