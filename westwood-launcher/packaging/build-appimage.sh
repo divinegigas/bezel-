@@ -2,7 +2,10 @@
 # Builds the OpenD2K Launcher AppImage from the offline archive (no network needed once the
 # archive exists and the Rust dependencies are in Cargo's cache).
 #
-#   packaging/build-appimage.sh [ARCHIVE_RELEASE_DIR]
+#   packaging/build-appimage.sh [--with-art] [ARCHIVE_RELEASE_DIR]
+#
+# --with-art puts the archive's art packs inside the AppImage (~1.2 GB, one file that needs
+# nothing else); the launcher then installs them from there.
 #
 # ARCHIVE_RELEASE_DIR defaults to the newest offline-archive/opend2k-<version>. The AppImage
 # goes to dist/. Contents:
@@ -16,6 +19,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE"
+WITH_ART=0
+if [ "${1:-}" = --with-art ]; then WITH_ART=1; shift; fi
 ARCHIVE=${1:-$(ls -d offline-archive/opend2k-* 2>/dev/null | sort -V | tail -n1)}
 [ -n "$ARCHIVE" ] && [ -d "$ARCHIVE" ] || { echo "no offline archive: run packaging/fetch-offline-archive.sh first" >&2; exit 1; }
 ARCHIVE=$(cd "$ARCHIVE" && pwd)
@@ -52,6 +57,19 @@ install -m755 packaging/AppRun "$APPDIR/AppRun"
 install -m644 packaging/westwood-launcher-opend2k.desktop "$APPDIR/"
 install -m644 "$APPDIR/opend2k/opend2k.png" "$APPDIR/westwood-launcher-opend2k.png"
 ln -s westwood-launcher-opend2k.png "$APPDIR/.DirIcon"
+# Which release's art packs the window's Download button fetches.
+echo "$GAME_VERSION" > "$APPDIR/opend2k-version"
+SUFFIX=""
+if [ $WITH_ART = 1 ]; then
+    REL="$APPDIR/offline-archive/$(basename "$ARCHIVE")"
+    mkdir -p "$REL"
+    echo "== bundling the art packs"
+    ( cd "$ARCHIVE" && grep -v -- "-linux-x86_64.tar.gz\$" SHA256SUMS | sha256sum -c --quiet - ) \
+        || { echo "the archive's art packs do not match SHA256SUMS" >&2; exit 1; }
+    cp "$ARCHIVE"/artpack-manifest.json "$ARCHIVE"/*.zip "$REL/"
+    grep -v -- "-linux-x86_64.tar.gz\$" "$ARCHIVE/SHA256SUMS" > "$REL/SHA256SUMS"
+    SUFFIX="-with-3d-art"
+fi
 
 # The oldest glibc this AppImage runs on: the highest GLIBC_ symbol any binary needs.
 need=$(for f in "$APPDIR"/usr/bin/* "$APPDIR"/opend2k/d2k "$APPDIR"/opend2k/libSDL3.so.0.*; do
@@ -66,7 +84,7 @@ if [ "$need" != "$game_need" ] && [ "${ALLOW_NEWER_GLIBC:-0}" != 1 ]; then
 fi
 
 mkdir -p dist
-OUT="dist/OpenD2K-Launcher-$LAUNCHER_VERSION-opend2k-$GAME_VERSION-x86_64.AppImage"
+OUT="dist/OpenD2K-Launcher-$LAUNCHER_VERSION-opend2k-$GAME_VERSION$SUFFIX-x86_64.AppImage"
 rm -f "$OUT"
 # appimagetool is itself an AppImage; extract-and-run avoids needing FUSE while building.
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOLS/appimagetool-x86_64.AppImage" \

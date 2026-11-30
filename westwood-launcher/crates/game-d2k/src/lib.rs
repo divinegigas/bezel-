@@ -5,6 +5,7 @@ pub mod archive;
 pub mod artpack;
 pub mod config;
 pub mod disc;
+pub mod download;
 pub mod import;
 pub mod launch;
 pub mod paths;

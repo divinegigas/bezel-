@@ -172,7 +172,7 @@ impl Archive {
 
 /// Where archives are looked for: the configured folder, `$OPEND2K_ARCHIVE`, `offline-archive`
 /// next to the AppImage file (`$APPIMAGE`) or next to / above the launcher, and
-/// `~/Games/offline-archive`. Each may be a release folder itself or hold `opend2k-*` folders.
+/// `~/Games/offline-archive`, then the copy inside the AppImage. Each may be a release folder itself or hold `opend2k-*` folders.
 pub fn candidates(configured: Option<&Path>) -> Vec<PathBuf> {
     let mut c = Vec::new();
     c.extend(configured.map(Path::to_path_buf));
@@ -188,6 +188,10 @@ pub fn candidates(configured: Option<&Path>) -> Vec<PathBuf> {
         c.extend(dir.parent().map(|d| d.join("offline-archive")));
     }
     c.extend(std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Games/offline-archive")));
+    // Where the window's Download button puts them.
+    c.push(crate::download::archive_root(None));
+    // The copy bundled inside the AppImage (build-appimage.sh --with-art).
+    c.extend(std::env::var_os("APPDIR").map(|d| PathBuf::from(d).join("offline-archive")));
     c
 }
 

@@ -21,6 +21,13 @@ packaging/        offline archive + AppImage scripts (milestone 3)
 
 ## AppImage and offline archive
 
+**Using it needs no terminal.** Run the AppImage, choose your disc in the window, press **Download the
+3D art** (about 1 GB, from OpenD2K's GitHub release), and press Play. The art pack zips are checked
+against the release's SHA-256 and kept in `~/.local/share/westwood-launcher/offline-archive/` as the
+offline backup, so they're downloaded only once. Nothing else ever goes online.
+
+**Building it** (only if you change the code):
+
 Two steps, and only the first needs the internet:
 
 ```sh

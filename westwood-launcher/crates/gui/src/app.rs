@@ -8,6 +8,7 @@ use egui_file_dialog::FileDialog;
 use game_d2k::archive::{self, Archive};
 use game_d2k::artpack::{self, ZipPlan};
 use game_d2k::config::{Config, FolderMode};
+use game_d2k::download;
 use game_d2k::import::{self, Action, ImportPlan};
 use game_d2k::launch::{self, Problem};
 use game_d2k::paths::{self, Layout};
@@ -74,6 +75,7 @@ enum Pending {
     Import(Box<ImportPlan>),
     ArtPack(ZipPlan),
     Archive(Vec<String>),
+    Download3d,
     Offline,
     OfflineThenPlay,
 }
@@ -117,6 +119,20 @@ pub struct App {
     archive_text: String,
     /// A file given on the command line or dropped on the window, handled on the next frame.
     pending_open: Option<PathBuf>,
+}
+
+/// The archive is the copy inside the running AppImage.
+fn bundled(a: &Archive) -> bool {
+    std::env::var_os("APPDIR").is_some_and(|d| a.dir.starts_with(d))
+}
+
+/// The 3D packs of the archive that are not installed (or are older).
+fn missing_3d(a: &Archive, layout: &Layout) -> Vec<String> {
+    a.items
+        .iter()
+        .filter(|i| i.for3d && i.present() && !i.up_to_date(layout))
+        .map(|i| i.name.clone())
+        .collect()
 }
 
 /// A one-line value that is cut short to fit; the full text on hover.
@@ -403,6 +419,54 @@ impl App {
                     },
                 ));
             }
+            Pending::Download3d => {
+                let Some(version) = download::bundled_game_version() else {
+                    return;
+                };
+                let dir = download::release_dir(
+                    &download::archive_root(self.cfg.archive_dir.as_deref()),
+                    &version,
+                );
+                let layout = self.layout.clone();
+                self.push_log(format!("--- {}", plan.title));
+                self.job = Some(Job::spawn(
+                    ctx,
+                    Kind::ArtPack,
+                    "Getting the 3D art",
+                    move |rep| {
+                        let mut status = String::new();
+                        let a = download::download_3d(&version, &dir, &mut |e| match e {
+                            download::Event::Status(t) => {
+                                rep.send(Msg::Line(t.clone()));
+                                rep.send(Msg::Progress(0.0, t.clone()));
+                                status = t;
+                            }
+                            download::Event::Progress(f, t) => {
+                                rep.send(Msg::Progress(f, format!("{status}: {t}")))
+                            }
+                        })?;
+                        let mut n = 0;
+                        for i in a.items.iter().filter(|i| i.for3d && !i.up_to_date(&layout)) {
+                            let dest = archive::install(&a, i, &layout, &mut |p| match p {
+                                archive::Progress::Checking(i, f) => {
+                                    rep.send(Msg::Progress(f, format!("Checking {}", i.title)))
+                                }
+                                archive::Progress::Unpacking(i, f) => {
+                                    rep.send(Msg::Progress(f, format!("Installing {}", i.title)))
+                                }
+                            })?;
+                            rep.send(Msg::Line(format!(
+                                "installed {} {} -> {}",
+                                i.name,
+                                i.version,
+                                dest.display()
+                            )));
+                            n += 1;
+                        }
+                        Ok(Outcome::Archive(n))
+                    },
+                ));
+            }
             Pending::Offline | Pending::OfflineThenPlay => {
                 if let Err(e) = plan.apply_edits() {
                     return self.info("Could not change settings.ini", e.to_string());
@@ -436,6 +500,7 @@ impl App {
                 self.notice = Some((true, format!("Installed {}", tilde(&dir))));
             }
             Ok(Outcome::Archive(n)) => {
+                self.archive = archive::find(self.cfg.archive_dir.as_deref());
                 self.notice = Some((
                     true,
                     format!(
@@ -664,9 +729,7 @@ impl App {
                     });
                     if let Some((f, t)) = &job.progress {
                         ui.add(
-                            egui::ProgressBar::new(*f)
-                                .text(t.as_str())
-                                .show_percentage(),
+                            egui::ProgressBar::new(*f).text(format!("{t}  ({:.0}%)", f * 100.0)),
                         );
                     }
                 }
@@ -715,6 +778,90 @@ impl App {
         });
     }
 
+    /// The one button for the 3D art: Install (the backup is there), Download (it is not), or a
+    /// line saying it is installed.
+    fn three_d_button(&mut self, ui: &mut egui::Ui) {
+        let big = |t: String| {
+            egui::Button::new(RichText::new(t).size(18.0).strong())
+                .min_size(egui::vec2(280.0, 40.0))
+        };
+        let archive = self.archive.clone();
+        let complete = archive
+            .as_ref()
+            .filter(|a| a.items.iter().filter(|i| i.for3d).all(|i| i.present()));
+        if let Some(a) = complete {
+            let missing = missing_3d(a, &self.layout);
+            if missing.is_empty() {
+                ui.label(
+                    RichText::new("The 3D art is installed.")
+                        .color(ok_color(ui))
+                        .strong(),
+                );
+                return;
+            }
+            let mb: u64 = a
+                .items
+                .iter()
+                .filter(|i| missing.contains(&i.name))
+                .map(|i| i.size)
+                .sum::<u64>()
+                >> 20;
+            if ui
+                .add_enabled(!self.busy(), big(format!("Install the 3D art ({mb} MB)")))
+                .clicked()
+            {
+                let items: Vec<&archive::Item> = missing.iter().filter_map(|n| a.item(n)).collect();
+                let plan = archive::install_plan(a, &items, &self.layout);
+                self.modal = Some(Modal::Confirm {
+                    plan,
+                    then: Pending::Archive(missing.clone()),
+                });
+            }
+            let src = if bundled(a) {
+                "included in this AppImage".to_string()
+            } else {
+                format!("from your backup in {}", tilde(&a.dir))
+            };
+            ui.label(RichText::new(format!("Nothing is downloaded: {src}.")).weak());
+            return;
+        }
+        if artpack::has_3d_pack(&self.layout.artpacks()) {
+            ui.label(
+                RichText::new("The 3D art is installed.")
+                    .color(ok_color(ui))
+                    .strong(),
+            );
+            return;
+        }
+        match download::bundled_game_version() {
+            Some(v) => {
+                let dir = download::release_dir(
+                    &download::archive_root(self.cfg.archive_dir.as_deref()),
+                    &v,
+                );
+                if ui
+                    .add_enabled(!self.busy(), big("Download the 3D art (about 1 GB)".into()))
+                    .clicked()
+                {
+                    self.modal = Some(Modal::Confirm {
+                        plan: download::plan_3d(&v, &dir, &self.layout),
+                        then: Pending::Download3d,
+                    });
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "From OpenD2K's {v} release on GitHub. The zips are kept in {} as a backup, so this is needed only once.",
+                        tilde(&dir)
+                    ))
+                    .weak(),
+                );
+            }
+            None => {
+                ui.label(RichText::new("Downloading is available in the AppImage; here, import art pack zips below.").weak());
+            }
+        }
+    }
+
     /// The offline archive's packs: what is there, what is installed, Install buttons.
     fn archive_ui(&mut self, ui: &mut egui::Ui) {
         let Some(a) = self.archive.clone() else {
@@ -727,14 +874,12 @@ impl App {
             );
             return;
         };
-        ui.label(
-            RichText::new(format!(
-                "OpenD2K {} release copy in {}",
-                a.version,
-                tilde(&a.dir)
-            ))
-            .weak(),
-        );
+        let where_ = if bundled(&a) {
+            "included in this AppImage".to_string()
+        } else {
+            format!("in {}", tilde(&a.dir))
+        };
+        ui.label(RichText::new(format!("OpenD2K {} art packs, {where_}", a.version)).weak());
         let ok = ok_color(ui);
         let warn = ui.visuals().warn_fg_color;
         let mut chosen: Option<Vec<String>> = None;
@@ -920,27 +1065,24 @@ impl App {
                 );
             }
             Step::ArtPack => {
-                ui.heading("Art pack (optional)");
-                ui.label("The OpenD2K art packs add the redesigned art and are needed for 3D. Install them from the offline archive, or import a zip you downloaded.");
-                let packs = artpack::installed(&self.layout.artpacks());
-                if !packs.is_empty() {
-                    let names: Vec<String> = packs
-                        .iter()
-                        .map(|p| format!("{}{}", p.name, if p.three_d { " (3D)" } else { "" }))
-                        .collect();
-                    ui.label(
-                        RichText::new(format!("Installed: {}", names.join(", ")))
-                            .color(ok_color(ui)),
-                    );
-                }
+                ui.heading("3D art (optional)");
+                ui.label(
+                    "OpenD2K's art packs add redesigned units and buildings, and the 3D mode.",
+                );
                 ui.add_space(6.0);
-                self.archive_ui(ui);
+                self.three_d_button(ui);
                 ui.add_space(6.0);
-                ui.add_enabled_ui(!self.busy(), |ui| {
-                    if ui.button("Import art pack zip…").clicked() {
-                        self.open_picker(PickFor::ArtPackZip);
-                    }
-                });
+                egui::CollapsingHeader::new("Details")
+                    .default_open(self.archive.is_none())
+                    .show(ui, |ui| {
+                        self.archive_ui(ui);
+                        ui.add_space(6.0);
+                        ui.add_enabled_ui(!self.busy(), |ui| {
+                            if ui.button("Import an art pack zip…").clicked() {
+                                self.open_picker(PickFor::ArtPackZip);
+                            }
+                        });
+                    });
             }
             Step::Graphics => {
                 ui.heading("Graphics preset");
@@ -1124,13 +1266,15 @@ impl App {
                     });
             });
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Offline archive").strong())
-            .default_open(self.archive.as_ref().is_some_and(|a| {
-                a.items
-                    .iter()
-                    .any(|i| i.present() && !i.up_to_date(&self.layout))
-            }))
-            .show(ui, |ui| self.archive_ui(ui));
+        egui::CollapsingHeader::new(RichText::new("3D art").strong())
+            .default_open(!artpack::has_3d_pack(&self.layout.artpacks()))
+            .show(ui, |ui| {
+                self.three_d_button(ui);
+                if self.archive.is_some() {
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new("Packs").show(ui, |ui| self.archive_ui(ui));
+                }
+            });
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("Graphics").strong())
             .default_open(true)
