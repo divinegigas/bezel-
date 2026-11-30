@@ -894,7 +894,10 @@ impl App {
                     if !rel.notes.is_empty() {
                         ui.add_space(4.0);
                         egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(rel.notes.as_str()).wrap());
+                            // Release notes are Markdown; show them as plain text.
+                            let plain = rel.notes.replace("**", "").replace('`', "").replace("\n- ", "\n•  ");
+                            let plain = plain.strip_prefix("- ").map(|r| format!("•  {r}")).unwrap_or(plain);
+                            ui.add(egui::Label::new(plain).wrap());
                         });
                     }
                     if let Some(n) = game_note {
