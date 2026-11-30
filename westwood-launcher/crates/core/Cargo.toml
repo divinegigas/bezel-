@@ -1,0 +1,10 @@
+[package]
+name = "wl-core"
+description = "Shared launcher core: round-trip INI editing, change plans, copying with progress, process launch with log capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

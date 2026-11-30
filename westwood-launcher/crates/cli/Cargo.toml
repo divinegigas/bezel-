@@ -1,0 +1,16 @@
+[package]
+name = "westwood-launcher"
+description = "Command-line front end (milestone 1); the egui front end comes in milestone 2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "westwood-launcher"
+path = "src/main.rs"
+
+[dependencies]
+wl-core.workspace = true
+game-d2k.workspace = true
+clap.workspace = true
