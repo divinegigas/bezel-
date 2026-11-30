@@ -1,0 +1,17 @@
+[package]
+name = "westwood-launcher-gui"
+description = "egui front end (milestone 2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "westwood-launcher-gui"
+path = "src/main.rs"
+
+[dependencies]
+wl-core.workspace = true
+game-d2k.workspace = true
+eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "accesskit", "clipboard"] }
+egui-file-dialog = "0.16"

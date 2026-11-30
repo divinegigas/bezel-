@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenD2K Launcher
+GenericName=Dune 2000 launcher
+Comment=Play Dune 2000 with OpenD2K, offline
+Exec=westwood-launcher-gui %f
+Icon=westwood-launcher-opend2k
+Categories=Game;StrategyGame;
+Terminal=false

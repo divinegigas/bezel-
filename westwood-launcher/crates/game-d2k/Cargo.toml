@@ -1,0 +1,15 @@
+[package]
+name = "game-d2k"
+description = "OpenD2K (Dune 2000) profile: source detection, import, settings.ini, art packs, launch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+wl-core.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

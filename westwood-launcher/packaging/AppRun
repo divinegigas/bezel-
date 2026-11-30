@@ -1,0 +1,11 @@
+#!/bin/sh
+# OpenD2K Launcher AppImage entry point.
+#   (no arguments) or FILE   the launcher window (FILE: import it, as "Open with")
+#   cli ARGS                 the command-line launcher: cli opend2k status
+#   d2k ARGS                 OpenD2K itself, bypassing the launcher
+HERE=$(dirname "$(readlink -f "$0")")
+case "${1:-}" in
+    cli) shift; exec "$HERE/usr/bin/westwood-launcher" "$@" ;;
+    d2k) shift; exec "$HERE/opend2k/d2k" "$@" ;;
+    *) exec "$HERE/usr/bin/westwood-launcher-gui" "$@" ;;
+esac
