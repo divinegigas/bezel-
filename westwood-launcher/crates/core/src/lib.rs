@@ -4,8 +4,10 @@
 
 pub mod fsops;
 pub mod ini;
+pub mod net;
 pub mod plan;
 pub mod process;
+pub mod update;
 pub mod xdg;
 
 pub use ini::Ini;

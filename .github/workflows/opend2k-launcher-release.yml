@@ -1,0 +1,91 @@
+name: OpenD2K Launcher release
+
+# Publishes the OpenD2K Launcher AppImage (westwood-launcher/) when a tag like
+# opend2k-launcher-v0.2.0 is pushed, or when run by hand (Actions > OpenD2K Launcher release).
+# The launcher's "Check for updates" button reads these releases. They are never marked
+# "latest": Bezel Builder's updater uses this repository's latest release.
+on:
+  push:
+    tags: ["opend2k-launcher-v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release tagged opend2k-launcher-v<version from Cargo.toml>"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: westwood-launcher
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: westwood-launcher
+
+      - name: Version
+        id: ver
+        run: |
+          V=$(sed -nE 's/^version = "(.*)"/\1/p' Cargo.toml | head -n1)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            test "opend2k-launcher-v$V" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != Cargo.toml version $V"; exit 1; }
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=opend2k-launcher-v$V" >> "$GITHUB_OUTPUT"
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build tools (link against an old glibc)
+        run: |
+          pip install ziglang
+          cargo install cargo-zigbuild --locked
+
+      - name: Game release and AppImage tools
+        run: packaging/fetch-offline-archive.sh --game-only
+
+      - name: Build AppImage
+        run: |
+          packaging/build-appimage.sh
+          cp dist/OpenD2K-Launcher-*-x86_64.AppImage OpenD2K-Launcher-x86_64.AppImage
+          sha256sum OpenD2K-Launcher-x86_64.AppImage > OpenD2K-Launcher-x86_64.AppImage.sha256
+          ls -la OpenD2K-Launcher-x86_64.AppImage*
+
+      - name: Release notes
+        run: |
+          awk -v v="${{ steps.ver.outputs.version }}" '
+            $0 ~ "^## " { if (p) exit; p = ($2 == v) ; next } p' CHANGELOG.md > notes.md
+          test -s notes.md || echo "OpenD2K Launcher ${{ steps.ver.outputs.version }}" > notes.md
+          cat notes.md
+
+      - name: Publish release
+        if: github.ref_type == 'tag' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump the version first."; exit 1
+          fi
+          gh release create "$TAG" OpenD2K-Launcher-x86_64.AppImage OpenD2K-Launcher-x86_64.AppImage.sha256 \
+            --target "$GITHUB_SHA" --title "OpenD2K Launcher ${{ steps.ver.outputs.version }}" \
+            --notes-file notes.md --latest=false
+
+      - name: Keep the build (test runs)
+        if: "!(github.ref_type == 'tag' || inputs.publish)"
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenD2K-Launcher-AppImage
+          path: |
+            westwood-launcher/OpenD2K-Launcher-x86_64.AppImage
+            westwood-launcher/OpenD2K-Launcher-x86_64.AppImage.sha256

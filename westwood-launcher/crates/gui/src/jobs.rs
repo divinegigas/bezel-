@@ -17,6 +17,13 @@ pub enum Msg {
 pub enum Outcome {
     Import(import::Done),
     ArtPack(PathBuf),
+    /// The update check: a newer launcher (if any) and OpenD2K's newest version (if known).
+    UpdateCheck {
+        launcher: Option<wl_core::update::Release>,
+        game_latest: Option<String>,
+    },
+    /// The AppImage was replaced by this version.
+    Updated(String),
     /// How many packs were installed from the offline archive.
     Archive(usize),
     Game {
@@ -32,6 +39,7 @@ pub enum Kind {
     Import,
     ArtPack,
     Game,
+    Update,
 }
 
 pub struct Job {

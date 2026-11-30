@@ -18,9 +18,8 @@
 
 use crate::artpack;
 use crate::paths::Layout;
-use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use wl_core::{Change, Plan};
 
@@ -227,21 +226,7 @@ fn version_key(v: &str) -> Vec<u64> {
 }
 
 pub fn sha256_file(path: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Result<String> {
-    let total = path.metadata()?.len();
-    let mut f = File::open(path)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    let mut done = 0u64;
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-        done += n as u64;
-        progress(done, total);
-    }
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    wl_core::net::sha256_file(path, progress)
 }
 
 pub fn install_plan(archive: &Archive, items: &[&Item], layout: &Layout) -> Plan {
@@ -330,7 +315,7 @@ mod tests {
     use std::io::Write;
 
     fn zip(path: &Path, files: &[&str]) -> String {
-        let mut w = zip::ZipWriter::new(File::create(path).unwrap());
+        let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());
         for f in files {
             w.start_file(*f, zip::write::SimpleFileOptions::default())
                 .unwrap();

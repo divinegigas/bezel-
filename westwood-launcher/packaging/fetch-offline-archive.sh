@@ -3,7 +3,9 @@
 # would otherwise need from the internet. Run it once while online; after that, building the
 # AppImage and installing art packs need no network.
 #
-#   packaging/fetch-offline-archive.sh [--version 0.0.4] [--dest offline-archive] [--skip NAME]...
+#   packaging/fetch-offline-archive.sh [--version 0.0.4] [--dest offline-archive] [--skip NAME]... [--game-only]
+#
+# --game-only fetches only the game tarball and the AppImage tools (what a build needs; CI).
 #
 # Writes:
 #   <dest>/opend2k-<version>/OpenD2K-<version>-linux-x86_64.tar.gz   the game (official build)
@@ -25,12 +27,14 @@ set -euo pipefail
 VERSION=0.0.4
 DEST=offline-archive
 SKIP=()
+GAME_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) VERSION=$2; shift 2 ;;
         --dest) DEST=$2; shift 2 ;;
         --skip) SKIP+=("$2"); shift 2 ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        --game-only) GAME_ONLY=1; shift ;;
+        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -107,6 +111,7 @@ for p in [m] + m.get("extras", []):
 EOF
 failed=0
 while read -r name file sum size; do
+    [ $GAME_ONLY = 1 ] && { echo "skip      $file"; continue; }
     for s in "${SKIP[@]:-}"; do [ "$s" = "$name" ] && { echo "skip      $file"; continue 2; }; done
     printf -v mb '%d MB' $((size / 1048576))
     echo "pack      $name ($mb)"

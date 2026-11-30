@@ -3,6 +3,7 @@
 //! first and only done after "Apply".
 
 use crate::jobs::{Job, Kind, Msg, Outcome};
+use crate::theme;
 use eframe::egui::{self, Color32, RichText};
 use egui_file_dialog::FileDialog;
 use game_d2k::archive::{self, Archive};
@@ -19,6 +20,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use wl_core::plan::{tilde, tilde_text};
+use wl_core::update;
 use wl_core::{Ini, Plan};
 
 const LOG_LINES: usize = 400;
@@ -81,6 +83,13 @@ enum Pending {
 }
 
 enum Modal {
+    Update {
+        rel: update::Release,
+        game_note: Option<String>,
+    },
+    Restart {
+        version: String,
+    },
     Confirm {
         plan: Plan,
         then: Pending,
@@ -116,6 +125,7 @@ pub struct App {
     binary_text: String,
     user_dir_text: String,
     archive: Option<Archive>,
+    icon: Option<egui::TextureHandle>,
     archive_text: String,
     /// A file given on the command line or dropped on the window, handled on the next frame.
     pending_open: Option<PathBuf>,
@@ -171,12 +181,8 @@ fn make_picker() -> FileDialog {
     d
 }
 
-fn ok_color(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(120, 200, 120)
-    } else {
-        Color32::from_rgb(30, 120, 40)
-    }
+fn ok_color(_ui: &egui::Ui) -> Color32 {
+    theme::OK
 }
 
 impl App {
@@ -228,6 +234,7 @@ impl App {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
             pending_open: open,
+            icon: None,
         }
     }
 
@@ -499,6 +506,31 @@ impl App {
             Ok(Outcome::ArtPack(dir)) => {
                 self.notice = Some((true, format!("Installed {}", tilde(&dir))));
             }
+            Ok(Outcome::UpdateCheck {
+                launcher,
+                game_latest,
+            }) => {
+                let game = download::bundled_game_version().unwrap_or_default();
+                let game_note = game_latest.filter(|g| !game.is_empty() && update::is_newer(g, &game)).map(|g| {
+                    format!("OpenD2K {g} is out (this launcher has {game}); a launcher update that includes it will show up here.")
+                });
+                match launcher {
+                    Some(rel) => self.modal = Some(Modal::Update { rel, game_note }),
+                    None => {
+                        let mut body = format!(
+                            "You have the newest launcher (v{}).",
+                            env!("CARGO_PKG_VERSION")
+                        );
+                        if let Some(n) = game_note {
+                            body = format!("{body}\n\n{n}");
+                        }
+                        self.info("Up to date", body);
+                    }
+                }
+            }
+            Ok(Outcome::Updated(version)) => {
+                self.modal = Some(Modal::Restart { version });
+            }
             Ok(Outcome::Archive(n)) => {
                 self.archive = archive::find(self.cfg.archive_dir.as_deref());
                 self.notice = Some((
@@ -641,6 +673,8 @@ impl App {
         let mut keep = true;
         let mut run: Option<(Pending, Plan)> = None;
         let mut preset_3d = false;
+        let mut update_now: Option<update::Release> = None;
+        let mut restart = false;
         let mut modal = Some(modal);
         let (enter, escape) = ctx.input(|i| {
             (
@@ -666,6 +700,46 @@ impl App {
                             keep = false;
                         }
                         if ui.button("Cancel").clicked() || escape {
+                            keep = false;
+                        }
+                    });
+                }
+                Modal::Update { rel, game_note } => {
+                    ui.heading(format!("Launcher {} is available", rel.version));
+                    ui.label(theme::weak(format!(
+                        "You have {}. The new AppImage ({} MB) replaces this one; your games, settings and art stay as they are.",
+                        env!("CARGO_PKG_VERSION"),
+                        rel.size >> 20
+                    )));
+                    if !rel.notes.is_empty() {
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(rel.notes.as_str()).wrap());
+                        });
+                    }
+                    if let Some(n) = game_note {
+                        ui.label(theme::weak(n.as_str()));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::primary("Download and install", 16.0)).clicked() || enter {
+                            update_now = Some(rel.clone());
+                            keep = false;
+                        }
+                        if ui.button("Later").clicked() || escape {
+                            keep = false;
+                        }
+                    });
+                }
+                Modal::Restart { version } => {
+                    ui.heading(format!("Updated to {version}"));
+                    ui.label("Restart the launcher to use the new version.");
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::primary("Restart now", 16.0)).clicked() || enter {
+                            restart = true;
+                            keep = false;
+                        }
+                        if ui.button("Later").clicked() || escape {
                             keep = false;
                         }
                     });
@@ -715,6 +789,119 @@ impl App {
         if let Some((p, plan)) = run {
             self.run_pending(ctx, p, plan);
         }
+        if let Some(rel) = update_now {
+            self.install_update(ctx, rel);
+        }
+        if restart {
+            self.restart(ctx);
+        }
+    }
+
+    fn header_ui(&mut self, ui: &mut egui::Ui) {
+        let icon = self
+            .icon
+            .get_or_insert_with(|| {
+                let data = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .expect("icon.png");
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [data.width as usize, data.height as usize],
+                    &data.rgba,
+                );
+                ui.ctx()
+                    .load_texture("wl-icon", img, egui::TextureOptions::LINEAR)
+            })
+            .clone();
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(44.0, 44.0)));
+            ui.vertical(|ui| {
+                ui.label(RichText::new("OPEND2K").family(theme::bold()).size(24.0).color(theme::SPICE).extra_letter_spacing(2.0));
+                ui.label(theme::weak("Dune 2000 launcher"));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let checking = self.job.as_ref().is_some_and(|j| j.kind == Kind::Update);
+                if ui
+                    .add_enabled(!self.busy(), egui::Button::new(if checking { "Checking…" } else { "Check for updates" }))
+                    .on_hover_text("Looks for a newer version of this launcher on GitHub (only when you press it)")
+                    .clicked()
+                {
+                    self.check_updates(&ctx);
+                }
+                let game = download::bundled_game_version().map(|g| format!(" · OpenD2K {g}")).unwrap_or_default();
+                ui.label(theme::weak(format!("v{}{game}", env!("CARGO_PKG_VERSION"))));
+            });
+        });
+    }
+
+    fn check_updates(&mut self, ctx: &egui::Context) {
+        self.job = Some(Job::spawn(
+            ctx,
+            Kind::Update,
+            "Checking for updates",
+            |_| {
+                let launcher = update::check(
+                    &update::Channel::opend2k_launcher(),
+                    env!("CARGO_PKG_VERSION"),
+                )?;
+                let game_latest = download::latest_game_version().ok();
+                Ok(Outcome::UpdateCheck {
+                    launcher,
+                    game_latest,
+                })
+            },
+        ));
+    }
+
+    fn install_update(&mut self, ctx: &egui::Context, rel: update::Release) {
+        let Some(target) = update::running_appimage() else {
+            return self.info(
+                "Not running from an AppImage",
+                format!(
+                    "Updates replace the AppImage file. Get version {} from {}",
+                    rel.version, rel.page
+                ),
+            );
+        };
+        self.push_log(format!(
+            "--- updating {} to {}",
+            target.display(),
+            rel.version
+        ));
+        self.job = Some(Job::spawn(
+            ctx,
+            Kind::Update,
+            format!("Downloading launcher {}", rel.version),
+            move |rep| {
+                update::install(&rel, &target, &mut |got, total| {
+                    let t = total.unwrap_or(0);
+                    let f = if t > 0 { got as f32 / t as f32 } else { 0.0 };
+                    rep.send(Msg::Progress(
+                        f.min(1.0),
+                        format!("{} / {} MB", got >> 20, t >> 20),
+                    ));
+                })?;
+                Ok(Outcome::Updated(rel.version.clone()))
+            },
+        ));
+    }
+
+    /// Starts the (new) AppImage and closes this window.
+    fn restart(&mut self, ctx: &egui::Context) {
+        let Some(app) = update::running_appimage() else {
+            return;
+        };
+        let mut cmd = Command::new(&app);
+        // The new copy's runtime sets these itself.
+        for v in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+            cmd.env_remove(v);
+        }
+        match cmd.spawn() {
+            Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => self.info(
+                "Could not restart",
+                format!("{e}. Start the launcher again by hand."),
+            ),
+        }
     }
 
     fn job_panel(&mut self, ui: &mut egui::Ui) {
@@ -728,9 +915,9 @@ impl App {
                         ui.label(RichText::new(&job.title).strong());
                     });
                     if let Some((f, t)) = &job.progress {
-                        ui.add(
-                            egui::ProgressBar::new(*f).text(format!("{t}  ({:.0}%)", f * 100.0)),
-                        );
+                        ui.add(egui::ProgressBar::new(*f).fill(theme::SPICE).text(
+                            RichText::new(format!("{t}  ({:.0}%)", f * 100.0)).color(theme::SAND),
+                        ));
                     }
                 }
                 egui::CollapsingHeader::new("Log")
@@ -768,7 +955,7 @@ impl App {
     ) {
         ui.add_enabled_ui(!self.busy(), |ui| {
             ui.horizontal(|ui| {
-                if ui.button(file_label).clicked() {
+                if ui.add(theme::primary(file_label, 16.0)).clicked() {
                     self.open_picker(file_for);
                 }
                 if folder && ui.button("Choose folder…").clicked() {
@@ -781,10 +968,7 @@ impl App {
     /// The one button for the 3D art: Install (the backup is there), Download (it is not), or a
     /// line saying it is installed.
     fn three_d_button(&mut self, ui: &mut egui::Ui) {
-        let big = |t: String| {
-            egui::Button::new(RichText::new(t).size(18.0).strong())
-                .min_size(egui::vec2(280.0, 40.0))
-        };
+        let big = |t: String| theme::primary(t, 18.0).min_size(egui::vec2(280.0, 40.0));
         let archive = self.archive.clone();
         let complete = archive
             .as_ref()
@@ -991,32 +1175,63 @@ impl App {
 
     fn wizard_ui(&mut self, ui: &mut egui::Ui, step: Step) {
         ui.horizontal(|ui| {
+            let at = Step::ALL.iter().position(|s| *s == step).unwrap_or(0);
             for (i, s) in Step::ALL.iter().enumerate() {
-                let t = format!("{}. {}", i + 1, s.title());
-                if *s == step {
-                    ui.label(RichText::new(t).strong().underline());
+                let (fill, text) = match i.cmp(&at) {
+                    std::cmp::Ordering::Less => (theme::WIDGET, theme::OK),
+                    std::cmp::Ordering::Equal => (theme::SPICE, theme::INK),
+                    std::cmp::Ordering::Greater => (theme::CARD, theme::DUNE),
+                };
+                let mark = if i < at {
+                    "✔".to_string()
                 } else {
-                    ui.label(RichText::new(t).weak());
-                }
+                    (i + 1).to_string()
+                };
+                egui::Frame::NONE
+                    .fill(fill)
+                    .corner_radius(egui::CornerRadius::same(14))
+                    .inner_margin(egui::Margin::symmetric(12, 4))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{mark}  {}", s.title()))
+                                .family(theme::bold())
+                                .color(text),
+                        );
+                    });
                 if i + 1 < Step::ALL.len() {
-                    ui.label(RichText::new("›").weak());
+                    ui.label(theme::weak("—"));
                 }
             }
         });
-        ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(12.0);
         match step {
             Step::Data => {
                 ui.heading("Where is your Dune 2000?");
-                ui.label("Pick one of these. Nothing is copied or changed until you have seen the plan and pressed Apply.");
-                ui.add_space(4.0);
-                ui.label("• The original PC CD: a .cue/.bin or .iso image, the mounted disc, or a folder copied from it");
-                ui.label("• An installed Dune 2000 folder (the one containing data/)");
-                ui.label("• The Dune 2000 Gruntmods Edition installer (.exe)");
+                ui.label(theme::weak(
+                    "Nothing is copied or changed until you have seen the plan and pressed Apply.",
+                ));
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Your PC CD as a disc image")
+                        .family(theme::bold())
+                        .size(17.0),
+                );
+                ui.label(
+                    "Choose the .cue file. It is the small text file next to the big .bin, and it tells \
+                     the launcher which .bin to read. No .cue? Then choose the .bin itself, or the .iso. \
+                     The launcher works out the rest, and also tells a PC disc from a PlayStation one.",
+                );
                 ui.add_space(6.0);
+                ui.label(RichText::new("Or").family(theme::bold()).size(17.0));
+                ui.label("• the mounted disc, or a folder copied from it: Choose folder…");
+                ui.label(
+                    "• an installed Dune 2000 folder (the one that contains data/): Choose folder…",
+                );
+                ui.label("• the Dune 2000 Gruntmods Edition installer (.exe)");
+                ui.add_space(8.0);
                 self.source_buttons(
                     ui,
-                    "Choose disc image or installer…",
+                    "Choose .cue / .bin / .iso or installer…",
                     PickFor::DataFile,
                     true,
                 );
@@ -1139,22 +1354,21 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let running = self.job.as_ref().is_some_and(|j| j.kind == Kind::Game);
-            let play = egui::Button::new(
-                RichText::new(if running { "Running…" } else { "▶  Play" })
-                    .size(22.0)
-                    .strong(),
-            )
-            .min_size(egui::vec2(160.0, 48.0));
+            let play = theme::primary(if running { "Running…" } else { "▶  PLAY" }, 24.0)
+                .min_size(egui::vec2(190.0, 56.0));
             if ui.add_enabled(!self.busy(), play).clicked() {
                 self.play(&ctx);
             }
+            ui.add_space(8.0);
             ui.vertical(|ui| {
                 let preset = self
                     .cfg
                     .preset
                     .map(|p| p.label())
                     .unwrap_or("the game's own graphics setting");
-                ui.label(format!("Starts OpenD2K with {preset}."));
+                ui.add_space(6.0);
+                ui.label(RichText::new("Dune 2000").family(theme::bold()).size(20.0));
+                ui.label(theme::weak(format!("Starts OpenD2K with {preset}.")));
                 self.notice_ui(ui);
             });
         });
@@ -1162,10 +1376,9 @@ impl App {
 
         let ok = ok_color(ui);
         let warn = ui.visuals().warn_fg_color;
-        egui::CollapsingHeader::new(RichText::new("Game").strong())
-            .default_open(true)
-            .show(ui, |ui| {
-                egui::Grid::new("status")
+        ui.add_space(4.0);
+        theme::card(ui, "Game", |ui| {
+            egui::Grid::new("status")
                     .num_columns(3)
                     .spacing([16.0, 6.0])
                     .striped(true)
@@ -1176,7 +1389,7 @@ impl App {
                             if ui
                                 .add_enabled(!busy, egui::Button::new("Import…"))
                                 .on_hover_text(
-                                    "A disc image (.cue/.bin/.iso) or an installer (.exe)",
+                                    "A disc image (the .cue; or the .bin or .iso) or an installer (.exe)",
                                 )
                                 .clicked()
                             {
@@ -1264,127 +1477,127 @@ impl App {
                         }
                         ui.end_row();
                     });
-            });
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("3D art").strong())
-            .default_open(!artpack::has_3d_pack(&self.layout.artpacks()))
-            .show(ui, |ui| {
-                self.three_d_button(ui);
-                if self.archive.is_some() {
-                    ui.add_space(4.0);
-                    egui::CollapsingHeader::new("Packs").show(ui, |ui| self.archive_ui(ui));
-                }
-            });
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Graphics").strong())
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.add_enabled_ui(!self.busy(), |ui| self.preset_ui(ui));
-            });
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Advanced").strong())
-            .default_open(self.d2k().is_none())
-            .show(ui, |ui| {
-                egui::Grid::new("adv")
-                    .num_columns(2)
-                    .spacing([16.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("d2k program");
-                        ui.horizontal(|ui| {
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut self.binary_text)
-                                    .hint_text("searched automatically")
-                                    .desired_width(360.0),
-                            );
-                            if r.lost_focus() {
-                                let t = self.binary_text.trim();
-                                self.cfg.binary = (!t.is_empty()).then(|| PathBuf::from(t));
+        });
+        ui.add_space(10.0);
+        theme::card(ui, "3D art", |ui| {
+            self.three_d_button(ui);
+            if self.archive.is_some() {
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new("Packs").show(ui, |ui| self.archive_ui(ui));
+            }
+        });
+        ui.add_space(10.0);
+        theme::card(ui, "Graphics", |ui| {
+            ui.add_enabled_ui(!self.busy(), |ui| self.preset_ui(ui));
+        });
+        ui.add_space(10.0);
+        theme::card(ui, "Settings", |ui| {
+            egui::CollapsingHeader::new("Advanced")
+                .default_open(self.d2k().is_none())
+                .show(ui, |ui| {
+                    egui::Grid::new("adv")
+                        .num_columns(2)
+                        .spacing([16.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("d2k program");
+                            ui.horizontal(|ui| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut self.binary_text)
+                                        .hint_text("searched automatically")
+                                        .desired_width(360.0),
+                                );
+                                if r.lost_focus() {
+                                    let t = self.binary_text.trim();
+                                    self.cfg.binary = (!t.is_empty()).then(|| PathBuf::from(t));
+                                    self.save_cfg();
+                                }
+                                if ui.button("Choose…").clicked() {
+                                    self.open_picker(PickFor::Binary);
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            match self.d2k() {
+                                Some(p) => {
+                                    ui.label(RichText::new(format!("using {}", p.display())).weak())
+                                }
+                                None => ui.label(
+                                    RichText::new("not found: set the path of d2k").color(warn),
+                                ),
+                            };
+                            ui.end_row();
+
+                            ui.label("OpenD2K folder");
+                            ui.horizontal(|ui| {
+                                let hint = Layout::default_user_dir().display().to_string();
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut self.user_dir_text)
+                                        .hint_text(hint)
+                                        .desired_width(360.0),
+                                );
+                                if r.lost_focus() {
+                                    let t = self.user_dir_text.trim();
+                                    let new = (!t.is_empty()).then(|| PathBuf::from(t));
+                                    if new != self.cfg.user_dir {
+                                        self.cfg.user_dir = new;
+                                        self.layout = Layout::new(self.cfg.user_dir.as_deref());
+                                        self.save_cfg();
+                                    }
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("Installed folders");
+                            let mut in_place = self.cfg.folder_mode == FolderMode::Link;
+                            if ui
+                                .checkbox(&mut in_place, "use where they are instead of copying")
+                                .changed()
+                            {
+                                self.cfg.folder_mode = if in_place {
+                                    FolderMode::Link
+                                } else {
+                                    FolderMode::Copy
+                                };
                                 self.save_cfg();
                             }
-                            if ui.button("Choose…").clicked() {
-                                self.open_picker(PickFor::Binary);
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("");
-                        match self.d2k() {
-                            Some(p) => {
-                                ui.label(RichText::new(format!("using {}", p.display())).weak())
-                            }
-                            None => ui
-                                .label(RichText::new("not found: set the path of d2k").color(warn)),
-                        };
-                        ui.end_row();
+                            ui.end_row();
 
-                        ui.label("OpenD2K folder");
-                        ui.horizontal(|ui| {
-                            let hint = Layout::default_user_dir().display().to_string();
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut self.user_dir_text)
-                                    .hint_text(hint)
-                                    .desired_width(360.0),
-                            );
-                            if r.lost_focus() {
-                                let t = self.user_dir_text.trim();
-                                let new = (!t.is_empty()).then(|| PathBuf::from(t));
-                                if new != self.cfg.user_dir {
-                                    self.cfg.user_dir = new;
-                                    self.layout = Layout::new(self.cfg.user_dir.as_deref());
-                                    self.save_cfg();
+                            ui.label("Offline archive");
+                            ui.horizontal(|ui| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut self.archive_text)
+                                        .hint_text("offline-archive next to the AppImage")
+                                        .desired_width(360.0),
+                                );
+                                if r.lost_focus() {
+                                    let t = self.archive_text.trim();
+                                    let new = (!t.is_empty()).then(|| PathBuf::from(t));
+                                    if new != self.cfg.archive_dir {
+                                        self.cfg.archive_dir = new;
+                                        self.save_cfg();
+                                        self.archive =
+                                            archive::find(self.cfg.archive_dir.as_deref());
+                                    }
                                 }
-                            }
+                            });
+                            ui.end_row();
+
+                            ui.label("Launcher settings");
+                            ui.label(RichText::new(self.cfg_file.display().to_string()).weak());
+                            ui.end_row();
                         });
-                        ui.end_row();
-
-                        ui.label("Installed folders");
-                        let mut in_place = self.cfg.folder_mode == FolderMode::Link;
-                        if ui
-                            .checkbox(&mut in_place, "use where they are instead of copying")
-                            .changed()
-                        {
-                            self.cfg.folder_mode = if in_place {
-                                FolderMode::Link
-                            } else {
-                                FolderMode::Copy
-                            };
-                            self.save_cfg();
-                        }
-                        ui.end_row();
-
-                        ui.label("Offline archive");
-                        ui.horizontal(|ui| {
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut self.archive_text)
-                                    .hint_text("offline-archive next to the AppImage")
-                                    .desired_width(360.0),
-                            );
-                            if r.lost_focus() {
-                                let t = self.archive_text.trim();
-                                let new = (!t.is_empty()).then(|| PathBuf::from(t));
-                                if new != self.cfg.archive_dir {
-                                    self.cfg.archive_dir = new;
-                                    self.save_cfg();
-                                    self.archive = archive::find(self.cfg.archive_dir.as_deref());
-                                }
-                            }
-                        });
-                        ui.end_row();
-
-                        ui.label("Launcher settings");
-                        ui.label(RichText::new(self.cfg_file.display().to_string()).weak());
-                        ui.end_row();
-                    });
-                if ui
-                    .add_enabled(
-                        !self.busy(),
-                        egui::Button::new("Run the setup wizard again"),
-                    )
-                    .clicked()
-                {
-                    self.page = Page::Wizard(Step::Data);
-                    self.notice = None;
-                }
-            });
+                    if ui
+                        .add_enabled(
+                            !self.busy(),
+                            egui::Button::new("Run the setup wizard again"),
+                        )
+                        .clicked()
+                    {
+                        self.page = Page::Wizard(Step::Data);
+                        self.notice = None;
+                    }
+                });
+        });
     }
 }
 
@@ -1407,12 +1620,13 @@ impl eframe::App for App {
         {
             self.open_path(&p);
         }
-        egui::Panel::top("wl-top").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("OpenD2K");
-                ui.label(RichText::new("Dune 2000 · offline launcher").weak());
-            });
-        });
+        egui::Panel::top("wl-top")
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
+            .show(ui, |ui| self.header_ui(ui));
         self.job_panel(ui);
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match self.page {

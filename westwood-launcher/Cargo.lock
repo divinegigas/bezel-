@@ -1303,10 +1303,9 @@ dependencies = [
 
 [[package]]
 name = "game-d2k"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
- "sha2",
  "tempfile",
  "wl-core",
  "zip",
@@ -3400,7 +3399,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "westwood-launcher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "game-d2k",
@@ -3409,7 +3408,7 @@ dependencies = [
 
 [[package]]
 name = "westwood-launcher-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui-file-dialog",
@@ -3826,8 +3825,10 @@ dependencies = [
 
 [[package]]
 name = "wl-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "serde_json",
+ "sha2",
  "tempfile",
 ]
 

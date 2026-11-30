@@ -8,9 +8,6 @@ use crate::archive::{self, Archive, MANIFEST};
 use crate::paths::Layout;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::Duration;
 use wl_core::{Change, Plan};
 
 pub const RELEASES: &str = "https://github.com/OpenD2K/opend2k/releases/download";
@@ -72,67 +69,20 @@ pub enum Event {
     Progress(f32, String),
 }
 
-/// Downloads `url` to `out` (via `out.part`, resumed if a part exists). `size` (if known) drives
-/// the progress.
+/// Downloads `url` to `out` with progress events.
 pub fn fetch(
     url: &str,
     out: &Path,
     size: Option<u64>,
     ev: &mut dyn FnMut(Event),
 ) -> Result<(), String> {
-    if let Some(dir) = out.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
-    let mut part = out.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
-    let mut child = Command::new("curl")
-        .args([
-            "-fL",
-            "-sS",
-            "--retry",
-            "3",
-            "--connect-timeout",
-            "30",
-            "-C",
-            "-",
-            "-o",
-        ])
-        .arg(&part)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run curl (needed for downloads): {e}"))?;
-    let status = loop {
-        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
-            break st;
-        }
-        let got = part.metadata().map(|m| m.len()).unwrap_or(0);
-        match size {
-            Some(t) if t > 0 => ev(Event::Progress(
-                (got as f32 / t as f32).min(1.0),
-                format!("{} / {} MB", got >> 20, t >> 20),
-            )),
-            _ => ev(Event::Progress(0.0, format!("{} MB", got >> 20))),
-        }
-        thread::sleep(Duration::from_millis(250));
-    };
-    if !status.success() {
-        let mut err = String::new();
-        if let Some(mut e) = child.stderr.take() {
-            use std::io::Read;
-            let _ = e.read_to_string(&mut err);
-        }
-        // "range not satisfiable" after a complete earlier download: start over once.
-        if status.code() == Some(33) {
-            let _ = fs::remove_file(&part);
-            return fetch(url, out, size, ev);
-        }
-        return Err(format!("download of {url} failed: {}", err.trim()));
-    }
-    fs::rename(&part, out).map_err(|e| e.to_string())
+    wl_core::net::fetch(url, out, size, &mut |got, total| match total {
+        Some(t) if t > 0 => ev(Event::Progress(
+            (got as f32 / t as f32).min(1.0),
+            format!("{} / {} MB", got >> 20, t >> 20),
+        )),
+        _ => ev(Event::Progress(0.0, format!("{} MB", got >> 20))),
+    })
 }
 
 fn intact(path: &Path, sha: &str) -> bool {
@@ -183,4 +133,14 @@ pub fn download_3d(
         }
     }
     Archive::load(dir)
+}
+
+/// The newest OpenD2K release's version on GitHub (for telling the player one is out).
+pub fn latest_game_version() -> Result<String, String> {
+    let t = wl_core::net::get_text("https://api.github.com/repos/OpenD2K/opend2k/releases/latest")?;
+    let v: serde_json::Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+    v["tag_name"]
+        .as_str()
+        .map(|t| t.trim_start_matches('v').to_string())
+        .ok_or_else(|| "no tag_name".to_string())
 }
