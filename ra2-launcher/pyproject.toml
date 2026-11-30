@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ra2-launcher"
+version = "0.1.0"
+description = "A small offline launcher for Red Alert 2: Yuri's Revenge on the VERA20K engine"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.5"]
+7z = ["py7zr>=0.20"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+ra2-launcher = "ra2_launcher.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ra2_launcher*"]
+
+[tool.setuptools.package-data]
+ra2_launcher = ["gui/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

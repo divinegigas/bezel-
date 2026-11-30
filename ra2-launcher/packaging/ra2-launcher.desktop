@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RA2 Launcher
+GenericName=Game Launcher
+Comment=Red Alert 2: Yuri's Revenge on the VERA20K engine
+Exec=ra2-launcher %U
+Icon=ra2-launcher
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=red alert;yuri;vera20k;rts;command and conquer;
+StartupWMClass=ra2-launcher

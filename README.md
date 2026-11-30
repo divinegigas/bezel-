@@ -17,6 +17,9 @@ or ES-DE files are modified, so it keeps working whichever frontend launches the
 
 See [docs/RESEARCH.md](docs/RESEARCH.md) for how each part was verified against the emulators' source code.
 
+> Also in this repo: [RA2 Launcher](ra2-launcher/), a one-window launcher for Red Alert 2: Yuri's Revenge on the
+> VERA20K engine, with the same look.
+
 ## Usage
 
 ```sh
