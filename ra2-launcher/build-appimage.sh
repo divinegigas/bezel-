@@ -153,12 +153,19 @@ find "$SITE" -name '__pycache__' -prune -exec rm -rf {} +
 log "Smoke test"
 export QT_QPA_PLATFORM=offscreen
 "$APPDIR/AppRun" --version
-APPDIR="$APPDIR" "$APPDIR/AppRun" detect | grep -q "Engine: .*(bundled" || die "the launcher doesn't see the bundled engine"
+DETECT="$(APPDIR="$APPDIR" "$APPDIR/AppRun" detect)"
+echo "$DETECT"
+grep -q "Engine: .*(bundled" <<<"$DETECT" || die "the launcher doesn't see the bundled engine"
 "$APPDIR/usr/bin/python$PYTHON_VERSION" -s -c "import PySide6.QtWidgets, PySide6.QtSvg, py7zr, ra2_launcher.gui.main_window"
-if ! (cd / && APPDIR="$APPDIR" "$APPDIR/opt/vera20k/usr/bin/vera20k" -h >/dev/null 2>&1); then
+# vera20k -h prints its usage and exits 1, like the original game's help switch. HOME is a throwaway
+# folder because it creates its data folder and log there.
+ENGINE_HOME="$(mktemp -d)"
+if ! (cd / && HOME="$ENGINE_HOME" APPDIR="$APPDIR" "$APPDIR/opt/vera20k/usr/bin/vera20k" -h 2>&1 || true) \
+     | grep -q "Usage: vera20k"; then
   [ -n "${SKIP_ENGINE_TEST:-}" ] || die "the engine doesn't start (vera20k -h). Missing system libs? SKIP_ENGINE_TEST=1 to ignore."
   log "Warning: vera20k -h failed here (ignored)"
 fi
+rm -rf "$ENGINE_HOME"
 
 # 7. Package
 log "Packaging"
