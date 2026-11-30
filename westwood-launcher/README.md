@@ -26,6 +26,9 @@ packaging/        offline archive + AppImage scripts (milestone 3)
 against the release's SHA-256 and kept in `~/.local/share/westwood-launcher/offline-archive/` as the
 offline backup, so they're downloaded only once. Nothing else ever goes online.
 
+**Add to Steam** puts "Dune 2000" in your Steam library with its own art; Steam's Play then goes straight
+into the game (`AppImage --play`). Steam is closed while its shortcut list is written and started again.
+
 **Building it** (only if you change the code):
 
 Two steps, and only the first needs the internet:

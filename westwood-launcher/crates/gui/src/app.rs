@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use wl_core::plan::{tilde, tilde_text};
 use wl_core::update;
-use wl_core::{Ini, Plan};
+use wl_core::{Change, Ini, Plan};
 
 const LOG_LINES: usize = 400;
 
@@ -78,6 +78,7 @@ enum Pending {
     ArtPack(ZipPlan),
     Archive(Vec<String>),
     Download3d,
+    Steam,
     Offline,
     OfflineThenPlay,
 }
@@ -129,6 +130,17 @@ pub struct App {
     archive_text: String,
     /// A file given on the command line or dropped on the window, handled on the next frame.
     pending_open: Option<PathBuf>,
+}
+
+/// The Steam shortcut for this AppImage.
+fn steam_shortcut(app: &Path) -> wl_core::steam::Shortcut {
+    wl_core::steam::Shortcut {
+        name: STEAM_NAME.into(),
+        exe: app.to_path_buf(),
+        start_dir: app.parent().map(Path::to_path_buf).unwrap_or_default(),
+        launch_options: "--play".into(),
+        icon: PathBuf::new(),
+    }
 }
 
 /// The archive is the copy inside the running AppImage.
@@ -185,7 +197,121 @@ fn ok_color(_ui: &egui::Ui) -> Color32 {
     theme::OK
 }
 
+/// The library art for "Add to Steam" (packaging/make-steam-art.py).
+const STEAM_ART: &[(&str, &[u8])] = &[
+    ("p", include_bytes!("../assets/steam/capsule.png")),
+    ("", include_bytes!("../assets/steam/wide.png")),
+    ("_hero", include_bytes!("../assets/steam/hero.png")),
+    ("_logo", include_bytes!("../assets/steam/logo.png")),
+    ("_icon", include_bytes!("../assets/steam/icon.png")),
+];
+pub const STEAM_NAME: &str = "Dune 2000";
+
+pub enum QuickPlay {
+    /// The game ran; exit with this code.
+    Exited(i32),
+    /// Setup is not complete: open the window.
+    NeedWindow,
+    /// The game failed: open the window showing why.
+    Failed {
+        status: String,
+        tail: Vec<String>,
+        log: PathBuf,
+    },
+}
+
+/// `--play` (the Steam shortcut): start the game straight away when everything is set up,
+/// and wait for it (so Steam sees it running). Anything missing opens the window instead.
+pub fn quick_play() -> QuickPlay {
+    let Ok((cfg, _)) = Config::load(&paths::launcher_config_file()) else {
+        return QuickPlay::NeedWindow;
+    };
+    let layout = Layout::new(cfg.user_dir.as_deref());
+    let Some(d2k) = system::find_binary(cfg.binary.as_deref()) else {
+        return QuickPlay::NeedWindow;
+    };
+    if !(cfg.setup_done || cfg.data_dir.is_some())
+        || !settings::is_offline(&layout.settings_ini())
+        || launch::check(&cfg, &layout).iter().any(|p| p.blocking())
+    {
+        return QuickPlay::NeedWindow;
+    }
+    let log = paths::launcher_log_dir().join("opend2k.log");
+    let cmd = launch::command(&d2k, &launch::args(&cfg, &layout, &[]));
+    match wl_core::process::run_logged(cmd, Some(&log), &mut |_| {}) {
+        Ok(r) if r.success() => QuickPlay::Exited(0),
+        Ok(r) => QuickPlay::Failed {
+            status: r.status.to_string(),
+            tail: r.tail,
+            log,
+        },
+        Err(e) => QuickPlay::Failed {
+            status: "an error".into(),
+            tail: vec![e.to_string()],
+            log,
+        },
+    }
+}
+
 impl App {
+    /// Opens the window on the "game failed" report (after a `--play` start).
+    pub fn show_game_failed(&mut self, status: String, tail: Vec<String>, log: PathBuf) {
+        self.modal = Some(Modal::GameFailed { status, tail, log });
+    }
+
+    fn add_to_steam(&mut self) {
+        let Some(app) = update::running_appimage() else {
+            return self.info(
+                "Add to Steam",
+                "This works from the AppImage: Steam needs a fixed program to start.",
+            );
+        };
+        let installs = wl_core::steam::find();
+        if installs.is_empty() {
+            return self.info(
+                "Steam not found",
+                "No Steam account was found (~/.local/share/Steam/userdata). Start Steam and log in once, then try again.",
+            );
+        }
+        let sc = steam_shortcut(&app);
+        let mut plan = Plan::new(format!("Add \"{STEAM_NAME}\" to your Steam library"));
+        plan.push(Change::Note(format!(
+            "Steam will start: {} --play (straight into the game)",
+            app.display()
+        )));
+        for inst in &installs {
+            for user in &inst.users {
+                for f in wl_core::steam::files_for(user, &sc, STEAM_ART) {
+                    let what = if f.extension().is_some_and(|e| e == "vdf") {
+                        "Steam's list of non-Steam games: the others are kept; backup as shortcuts.vdf.bak"
+                    } else {
+                        "library art"
+                    };
+                    plan.push(Change::CreateTree {
+                        path: f,
+                        what: what.into(),
+                        bytes: None,
+                    });
+                }
+            }
+            if inst.flatpak {
+                plan.push(Change::Note(
+                    "this is the Flatpak Steam: it may not be allowed to start programs outside its sandbox".into(),
+                ));
+            }
+        }
+        if wl_core::steam::running() {
+            plan.push(Change::Note("Steam is running: it is closed first (it rewrites that list when it exits) and started again afterwards".into()));
+        }
+        plan.push(Change::Note(
+            "if you move the AppImage, press Add to Steam again".into(),
+        ));
+        self.modal = Some(Modal::Confirm {
+            plan,
+            then: Pending::Steam,
+        });
+    }
+
     pub fn new(open: Option<PathBuf>) -> Self {
         let cfg_file = paths::launcher_config_file();
         let (cfg, cfg_ini, notice) = match Config::load(&cfg_file) {
@@ -426,6 +552,45 @@ impl App {
                     },
                 ));
             }
+            Pending::Steam => {
+                let Some(app) = update::running_appimage() else {
+                    return;
+                };
+                self.push_log(format!("--- {}", plan.title));
+                self.job = Some(Job::spawn(
+                    ctx,
+                    Kind::Steam,
+                    "Adding to Steam",
+                    move |rep| {
+                        let installs = wl_core::steam::find();
+                        let was_running = wl_core::steam::running();
+                        let flatpak = installs.iter().any(|i| i.flatpak)
+                            && !installs.iter().any(|i| !i.flatpak);
+                        if was_running {
+                            rep.send(Msg::Progress(0.2, "Closing Steam".into()));
+                            wl_core::steam::shutdown(flatpak, std::time::Duration::from_secs(60))?;
+                        }
+                        let mut n = 0;
+                        for inst in &installs {
+                            for user in &inst.users {
+                                let mut sc = steam_shortcut(&app);
+                                sc.icon = user
+                                    .join("config/grid")
+                                    .join(format!("{}_icon.png", sc.app_id()));
+                                rep.send(Msg::Progress(0.6, format!("Writing {}", user.display())));
+                                wl_core::steam::add(user, &sc, STEAM_ART)?;
+                                rep.send(Msg::Line(format!("added to {}", user.display())));
+                                n += 1;
+                            }
+                        }
+                        if was_running {
+                            rep.send(Msg::Progress(0.9, "Starting Steam".into()));
+                            wl_core::steam::start(flatpak)?;
+                        }
+                        Ok(Outcome::Steam(n, was_running))
+                    },
+                ));
+            }
             Pending::Download3d => {
                 let Some(version) = download::bundled_game_version() else {
                     return;
@@ -528,6 +693,22 @@ impl App {
                     }
                 }
             }
+            Ok(Outcome::Steam(n, restarted)) => {
+                let again = if restarted {
+                    " Steam is starting again."
+                } else {
+                    " Start Steam to see it."
+                };
+                let accounts = if n == 1 {
+                    String::new()
+                } else {
+                    format!(" ({n} Steam accounts)")
+                };
+                self.info(
+                    "Added to Steam",
+                    format!("\"{STEAM_NAME}\" is in your Steam library{accounts}, with its art. Play starts the game directly.{again}"),
+                );
+            }
             Ok(Outcome::Updated(version)) => {
                 self.modal = Some(Modal::Restart { version });
             }
@@ -609,8 +790,7 @@ impl App {
             Kind::Game,
             "Dune 2000 is running",
             move |rep| {
-                let mut cmd = Command::new(&d2k);
-                cmd.args(&args);
+                let cmd = launch::command(&d2k, &args);
                 let r = wl_core::process::run_logged(cmd, Some(&log), &mut |l| {
                     rep.send(Msg::Line(l.to_string()))
                 })
@@ -1369,6 +1549,14 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(RichText::new("Dune 2000").family(theme::bold()).size(20.0));
                 ui.label(theme::weak(format!("Starts OpenD2K with {preset}.")));
+                let in_steam = self.job.as_ref().is_some_and(|j| j.kind == Kind::Steam);
+                if ui
+                    .add_enabled(!self.busy(), egui::Button::new(if in_steam { "Adding to Steam…" } else { "Add to Steam" }))
+                    .on_hover_text("Puts Dune 2000 in your Steam library, with art; it starts straight into the game")
+                    .clicked()
+                {
+                    self.add_to_steam();
+                }
                 self.notice_ui(ui);
             });
         });

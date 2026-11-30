@@ -109,9 +109,46 @@ pub fn cutscene_source(cfg: &Config, layout: &Layout) -> Option<String> {
         .map(|p| format!("PlayStation disc {}", p.display()))
 }
 
+/// `LD_LIBRARY_PATH` without Steam's runtime folders. Steam puts its own (older) libraries
+/// there for every non-Steam game; OpenD2K is built for the system's.
+pub fn clean_library_path(v: &str) -> String {
+    v.split(':')
+        .filter(|p| {
+            !p.is_empty()
+                && !p.contains("steam-runtime")
+                && !p.contains("/ubuntu12_")
+                && !p.contains("/steamrt")
+        })
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// The command that starts the game.
+pub fn command(d2k: &Path, args: &[String]) -> std::process::Command {
+    let mut c = std::process::Command::new(d2k);
+    c.args(args);
+    if let Ok(v) = std::env::var("LD_LIBRARY_PATH") {
+        let clean = clean_library_path(&v);
+        if clean.is_empty() {
+            c.env_remove("LD_LIBRARY_PATH");
+        } else if clean != v {
+            c.env("LD_LIBRARY_PATH", clean);
+        }
+    }
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_steam_runtime() {
+        assert_eq!(
+            clean_library_path("/home/u/.steam/ubuntu12_32/steam-runtime/lib:/usr/lib64::/home/u/.local/share/Steam/ubuntu12_64"),
+            "/usr/lib64"
+        );
+    }
 
     #[test]
     fn builds_args_and_checks() {

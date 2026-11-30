@@ -10,7 +10,7 @@ use game_d2k::settings::{self, Preset};
 use game_d2k::{archive, artpack, launch, source, system};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use wl_core::{Ini, Plan};
 
 #[derive(Parser)]
@@ -430,8 +430,7 @@ fn do_launch(ctx: &Ctx, extra: &[String]) -> Result<ExitCode, String> {
     let shown: Vec<String> = args.iter().map(|a| wl_core::plan::quote(a)).collect();
     println!("Starting {} {}", d2k.display(), shown.join(" "));
     let log = paths::launcher_log_dir().join("opend2k.log");
-    let mut cmd = Command::new(&d2k);
-    cmd.args(&args);
+    let cmd = launch::command(&d2k, &args);
     let r =
         wl_core::process::run_logged(cmd, Some(&log), &mut |_| {}).map_err(|e| e.to_string())?;
     if r.success() {

@@ -22,6 +22,8 @@ pub enum Outcome {
         launcher: Option<wl_core::update::Release>,
         game_latest: Option<String>,
     },
+    /// Added to Steam for this many accounts; whether Steam was restarted.
+    Steam(usize, bool),
     /// The AppImage was replaced by this version.
     Updated(String),
     /// How many packs were installed from the offline archive.
@@ -40,6 +42,7 @@ pub enum Kind {
     ArtPack,
     Game,
     Update,
+    Steam,
 }
 
 pub struct Job {

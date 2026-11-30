@@ -7,6 +7,7 @@ pub mod ini;
 pub mod net;
 pub mod plan;
 pub mod process;
+pub mod steam;
 pub mod update;
 pub mod xdg;
 
