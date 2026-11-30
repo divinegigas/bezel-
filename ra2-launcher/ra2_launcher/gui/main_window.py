@@ -7,7 +7,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -242,8 +242,15 @@ class MainWindow(QMainWindow):
         self.play_btn.setIconSize(self.play_btn.iconSize() * 1.4)
         row.addWidget(self.play_btn, 0, Qt.AlignBottom)
         h.addLayout(row)
+        hrow = QHBoxLayout()
         self.mod_hint = label("", "Faint", wrap=True)
-        h.addWidget(self.mod_hint)
+        hrow.addWidget(self.mod_hint, 1)
+        self.hd_check = QCheckBox("HD art")
+        self.hd_check.setToolTip("VERA20K's Options → HD art ([VERA] HdArt in VERA.INI). Needs an HD art pack "
+                                 "such as Yuri HD-2D; in a match, Page Up switches between Classic and HD.")
+        self.hd_check.toggled.connect(self._hd_toggled)
+        hrow.addWidget(self.hd_check, 0, Qt.AlignTop)
+        h.addLayout(hrow)
         lay.addWidget(hero)
 
         self.card = StatusCard()
@@ -307,6 +314,11 @@ class MainWindow(QMainWindow):
                          lambda e: self._got_sources([]))
             return
         self.pages.setCurrentIndex(1)
+        if self.proc is None:
+            core.apply_pending(self.settings)
+        self.hd_check.blockSignals(True)
+        self.hd_check.setChecked(core.hd_art(self.settings))
+        self.hd_check.blockSignals(False)
         self._fill_mods(st.mods)
         e = st.engine
         self.subtitle.setText("Red Alert 2: Yuri's Revenge on VERA20K" + (f" {e.version}" if e and
@@ -364,16 +376,23 @@ class MainWindow(QMainWindow):
         if not name:
             return
         if name == ORIGINAL:
-            hint = "The original game art. Install the Yuri HD-2D pack with Import mod…" \
-                if not self.status or "YuriHD2D" not in self.status.mods else "The original game art."
-        elif "hd" in name.lower():
-            hint = "HD-2D art. In a match, Page Up switches between Classic and HD-2D."
+            hint = "The original game, no mod. Add the Yuri HD-2D pack with Import mod…" \
+                if not self.status or not self.status.mods else "The original game, no mod."
+        elif mods.looks_hd(paths.mods_dir() / name):
+            hint = "HD art pack. Tick HD art, then press Page Up in a match to switch between Classic and HD-2D."
         else:
             hint = f"Plays with Mods/{name} on top of the game files."
         self.mod_hint.setText(hint)
         if name != (self.settings.last_mod or ORIGINAL):
             self.settings.last_mod = "" if name == ORIGINAL else name
             self.settings.save()
+
+    def _hd_toggled(self, on: bool) -> None:
+        if core.set_hd_art(self.settings, on):
+            self.statusline.setText(f"HD art {'on' if on else 'off'} (VERA.INI)")
+        else:
+            self.statusline.setText(f"HD art will be switched {'on' if on else 'off'} once the game has started "
+                                    "once and created its settings file")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
@@ -536,15 +555,22 @@ class MainWindow(QMainWindow):
                  self._mod_failed, self._progress)
 
     def _mod_done(self, r: mods.ImportResult) -> None:
-        self._set_busy(False, f"Installed {r.name} ({r.files} files)")
+        self._set_busy(False, f"Installed {r.name} ({r.files} files)"
+                              + (f", unwrapped from {r.unwrapped}/" if r.unwrapped else ""))
+        if r.has_hd_art:
+            self.hd_check.setChecked(True)          # writes VERA.INI (or remembers it until it exists)
         self.refresh()
         self.mod_box.setCurrentText(r.name)
+        if r.has_hd_art:
+            QMessageBox.information(self, "HD art pack installed",
+                                    f"{r.name} is installed and selected, and HD art is switched on"
+                                    f"{'' if not self.settings.hd_art_pending else ' (from the first time the game starts)'}"
+                                    ".\n\nIn a match, press Page Up to switch between Classic and HD-2D.")
         if r.subfolders:
             QMessageBox.warning(self, "Check this mod",
-                                f"{r.name} has subfolders ({', '.join(r.subfolders[:6])}"
-                                f"{'…' if len(r.subfolders) > 6 else ''}).\n\nVERA20K only reads files sitting "
-                                "directly in the mod folder, so anything inside those subfolders is ignored. If "
-                                "the readme says to copy them somewhere, open the data folder and do that.")
+                                f"{r.name} has subfolders VERA20K doesn't read: {', '.join(r.subfolders[:6])}"
+                                f"{'…' if len(r.subfolders) > 6 else ''}.\n\nIf the readme says to copy them "
+                                "somewhere, open the data folder and do that.")
 
     def _mod_failed(self, err: str) -> None:
         self._set_busy(False, "Mod import failed")
@@ -569,6 +595,7 @@ class MainWindow(QMainWindow):
             if not self._confirm_config_change():
                 return
             core.link_config(self.settings)
+        core.apply_pending(self.settings)
         mod = core.mod_arg(self.mod_box.currentText())
         try:
             self.proc = engine.start(st.engine, mod)
@@ -576,6 +603,7 @@ class MainWindow(QMainWindow):
             self._error("Couldn't start VERA20K", str(e))
             return
         self.log_box.hide()
+        self.hd_check.setEnabled(False)            # the game owns VERA.INI while it runs
         self.play_btn.setEnabled(False)
         self.play_btn.setText("  RUNNING")
         self.statusline.setText(f"Started VERA20K{' with ' + mod if mod else ''}")
@@ -592,6 +620,9 @@ class MainWindow(QMainWindow):
         self.proc = None
         self.play_btn.setText("  PLAY")
         self.play_btn.setEnabled(True)
+        self.hd_check.setEnabled(True)
+        if core.apply_pending(self.settings):
+            self.hd_check.setChecked(core.hd_art(self.settings))
         if code == 0:
             self.statusline.setText("Game closed")
             return

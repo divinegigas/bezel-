@@ -69,10 +69,22 @@ def cmd_import_mod(a, s: Settings) -> int:
     except mods.ModError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    print(f"\nInstalled {r.name}: {r.files} files in {r.dest}")
+    print(f"\nInstalled {r.name}: {r.files} files in {r.dest}"
+          + (f" (unwrapped from {r.unwrapped}/)" if r.unwrapped else ""))
     if r.subfolders:
-        print(f"Warning: VERA20K only reads files directly in the mod folder; these subfolders are ignored: "
-              f"{', '.join(r.subfolders)}")
+        print(f"Warning: VERA20K doesn't read these subfolders of a mod: {', '.join(r.subfolders)}")
+    if r.has_hd_art:
+        now = core.set_hd_art(s, True)
+        print("HD art switched on in VERA.INI" if now else "HD art will be switched on after the game's first start")
+    return 0
+
+
+def cmd_hd(a, s: Settings) -> int:
+    if a.state is None:
+        print("on" if core.hd_art(s) else "off")
+        return 0
+    now = core.set_hd_art(s, a.state == "on")
+    print(f"HD art {a.state}" + ("" if now else " (applied after the game's first start creates VERA.INI)"))
     return 0
 
 
@@ -83,9 +95,11 @@ def cmd_play(a, s: Settings) -> int:
         return 1
     if st.game_ok and not st.config_ok:
         core.link_config(s)
+    core.apply_pending(s)
     mod = None if a.no_mod else (a.mod if a.mod is not None else core.mod_arg(s.last_mod))
     p = engine.start(st.engine, mod)
     code = p.wait()
+    core.apply_pending(s)
     if code:
         print(engine.tail(engine.launch_log()), file=sys.stderr)
         print(f"\nVERA20K exited with code {code}. Full log: {engine.launch_log()}", file=sys.stderr)
@@ -110,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("path")
     p.add_argument("--name")
     p.add_argument("--replace", action="store_true")
+    p = sub.add_parser("hd", help="show or set VERA20K's HD art option ([VERA] HdArt in VERA.INI)")
+    p.add_argument("state", nargs="?", choices=["on", "off"])
     p = sub.add_parser("play", help="start the game")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--mod")
@@ -117,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     s = Settings.load()
     return {"detect": cmd_detect, "import": cmd_import, "mods": cmd_mods, "import-mod": cmd_import_mod,
-            "play": cmd_play, "gui": lambda a, s: main([])}[a.cmd](a, s)
+            "play": cmd_play, "hd": cmd_hd, "gui": lambda a, s: main([])}[a.cmd](a, s)
 
 
 __all__ = ["main", "veraconfig"]

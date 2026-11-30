@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import engine as engine_mod
-from . import gamefiles, mods, paths, steam, veraconfig
+from . import gamefiles, mods, paths, steam, veraconfig, veraini
 from .settings import Settings
 
 
@@ -50,9 +50,36 @@ def link_config(settings: Settings) -> Path | None:
     return veraconfig.write_ra2_dir(settings.store)
 
 
+def hd_art(settings: Settings) -> bool:
+    """HD art on? (VERA.INI, or the pending wish before VERA.INI exists.)"""
+    if settings.hd_art_pending:
+        return settings.hd_art_pending == "yes"
+    return bool(veraini.get_hd_art())
+
+
+def set_hd_art(settings: Settings, on: bool) -> bool:
+    """Switch HD art. True if written to VERA.INI now, False if saved for after the game's first start."""
+    if veraini.set_hd_art(on):
+        settings.hd_art_pending = ""
+        settings.save()
+        return True
+    settings.hd_art_pending = "yes" if on else "no"
+    settings.save()
+    return False
+
+
+def apply_pending(settings: Settings) -> bool:
+    """Write a remembered HD art wish once VERA.INI exists. True if something was written."""
+    if settings.hd_art_pending and veraini.set_hd_art(settings.hd_art_pending == "yes"):
+        settings.hd_art_pending = ""
+        settings.save()
+        return True
+    return False
+
+
 def mod_arg(name: str) -> str | None:
     """'' or 'Original' -> None (``--no-mod``)."""
     return None if not name or name == "Original" else name
 
 
-__all__ = ["Status", "status", "find_sources", "import_game", "link_config", "mod_arg", "paths"]
+__all__ = ["Status", "status", "find_sources", "import_game", "link_config", "mod_arg", "hd_art", "set_hd_art", "apply_pending", "paths"]

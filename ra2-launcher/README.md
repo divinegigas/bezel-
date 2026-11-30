@@ -9,8 +9,9 @@ It has the same look as Bezel Builder.
   *Choose folder…* takes a CD install or a Wine prefix instead.
 - **Pick and play:** choose *Original* or a mod such as **YuriHD2D**, then press **Play**. If the game fails to start, the
   last 50 lines of its output are shown.
-- **Mods:** *Import mod…* (or drag a file onto the window) takes a `.zip`, a `.7z` or an extracted folder. It strips the
-  wrapper folders downloads usually have and installs the files into VERA20K's `Mods/<Name>/`.
+- **Mods:** *Import mod…* (or drag a file onto the window) takes a `.zip`, a `.7z` or an extracted folder. It installs
+  the mod exactly the way VERA20K's own *Options → Mods → Add Mod* does, so either way gives the same result.
+- **HD art:** a checkbox for VERA20K's HD art option, switched on for you when an HD pack is imported.
 - **Offline:** the launcher makes no network calls, and no game files are included.
 
 Personal use only.
@@ -27,19 +28,25 @@ Gear Lever adds it to the app menu. The same file also works as a command line:
 ```sh
 ./RA2_Launcher-x86_64.AppImage detect                 # what it found: Steam install, engine, Vulkan, mods
 ./RA2_Launcher-x86_64.AppImage import                 # copy the game from Steam (or: import --from PATH)
-./RA2_Launcher-x86_64.AppImage import-mod ~/Downloads/YuriHD2D.7z --name YuriHD2D
+./RA2_Launcher-x86_64.AppImage import-mod ~/Downloads/YuriHD2D.zip --name YuriHD2D
+./RA2_Launcher-x86_64.AppImage hd on                  # VERA20K's HD art option
 ./RA2_Launcher-x86_64.AppImage play --mod YuriHD2D    # or --no-mod
 ```
 
 ### Yuri HD-2D
 
 Download the **VERA20K mod pack** of *C&C Yuri's Revenge HD-2D* from ModDB, not the standalone build. Press
-*Import mod…*, choose the download, and keep the suggested name `YuriHD2D`. Then pick it in the dropdown. In a
-match, Page Up switches between Classic and HD-2D art.
+*Import mod…* and choose the `.zip`; there's no need to extract it. The launcher installs it, selects it, and ticks
+**HD art**. In a match, Page Up switches between Classic and HD-2D.
 
-`.7z` files are opened with the bundled extractor, or with `7z` if p7zip is installed, which is faster for the 1.5 GB pack.
-If the launcher warns that the mod has subfolders, check the pack's readme: VERA20K only reads files that sit directly
-in `Mods/<Name>/`.
+How it's installed (the same as in-game Add Mod → Install Only in VERA20K 0.4.3): the zip is unpacked as-is into
+`Mods/<name>` (VERA20K reads the HD images from its `hd_art/` folder). The zip itself isn't kept, and `config.toml` isn't
+changed. If a download has an extra wrapper folder, which in-game Add Mod would refuse, the launcher removes the wrapper.
+`.7z` files work too. The launcher uses `7z` if it's installed, or its bundled extractor otherwise.
+
+The **HD art** checkbox is VERA20K's Options → HD art setting: `[VERA] HdArt=yes|no` in `VERA.INI`. VERA20K creates
+`VERA.INI` on its first start, by importing your RA2 settings. If you tick the box before that, the launcher waits
+and applies it right after the game first starts. In that one case, switch HD on in Options for the very first session.
 
 ## Where things live
 
@@ -93,5 +100,14 @@ These are the answers to the brief's open questions:
   the one line in place, the same way VERA20K's own `set_paths_key` does, instead of rewriting the file.
 - **Steam folder name:** VERA20K itself expects `steamapps/common/Command & Conquer Red Alert II`. The launcher reads it
   from `appmanifest_2229850.acf`, so a different name still works.
-- **Not checked:** the HD-2D pack's exact archive layout, because it's a 1.5 GB ModDB download. The importer handles
-  wrapper folders, a `mod.ini` anywhere inside, and warns about subfolders. Tell me what the readme says if anything looks off.
+- **In-game zip import (Add Mod):** unpacks the zip(s) as-is into a hidden `Mods/.vera20k-import-*` folder, under
+  `Mods/.vera20k-import.lock`. It requires game files or one of the folders `ini`, `resources`, `maps`, `mixfiles`,
+  `taunts`, `hd_art` at the top level, then renames the folder to `Mods/<zip name>`. It doesn't keep the zip or touch
+  config. *Install & Play* also writes `[paths] mod`; the launcher passes `--mod` instead. (A `.zip` placed directly in
+  a mod folder also works: VERA20K unpacks it to a temporary folder every launch, which is slow for 1.5 GB.)
+- **HD on/off:** `[VERA] HdArt=` in `VERA.INI`, which lives in `config.toml`'s `settings_dir` (by default the data folder).
+- **Multiplayer/lobby:** the only startup network call found is the update check, which the launcher turns off. The
+  online lobby (`src/app/shell_wol/live_service`) is behind its own menu page. There's no setting to disable it, and
+  none is needed if you don't open it.
+- **Not checked:** the HD-2D zip's exact layout and readme, because it's a 1.5 GB ModDB download. The importer follows
+  the same rules as the game, so anything VERA20K accepts, the launcher accepts too.

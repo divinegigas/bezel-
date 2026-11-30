@@ -95,8 +95,8 @@ def set_paths_key(contents: str, key: str, value: str) -> str:
 
 def read(config: Path | None = None) -> str | None:
     try:
-        return (config or paths.vera_config()).read_text(encoding="utf-8")
-    except OSError:
+        return (config or paths.vera_config()).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -125,6 +125,6 @@ def write_ra2_dir(game_dir: Path, config: Path | None = None) -> Path | None:
         out = set_paths_key(text, "ra2_dir", value)
     config.parent.mkdir(parents=True, exist_ok=True)
     tmp = config.with_name(config.name + ".tmp")
-    tmp.write_text(out, encoding="utf-8")
+    tmp.write_bytes(out.encode("utf-8"))
     tmp.replace(config)
     return backup
