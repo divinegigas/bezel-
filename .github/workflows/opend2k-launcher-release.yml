@@ -89,6 +89,12 @@ jobs:
               --target "$GITHUB_SHA" --title "OpenD2K Launcher ${{ steps.ver.outputs.version }}" \
               --notes-file notes.md --latest=false
           fi
+          # GitHub keeps the newest release "latest" unless another is marked: hand it back to
+          # Bezel Builder's newest release (plain v* tags), which its updater reads.
+          BEZEL=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+            --jq '[.[] | .tagName | select(test("^v[0-9]"))] | first // empty')
+          if [ -n "$BEZEL" ]; then gh release edit "$BEZEL" --latest; fi
+          echo "latest: $(gh release view --json tagName --jq .tagName)"
 
       - name: Keep the build (test runs)
         if: "!(github.ref_type == 'tag' || inputs.publish)"
