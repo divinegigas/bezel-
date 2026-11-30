@@ -90,6 +90,10 @@ def cmd_hd(a, s: Settings) -> int:
 
 def cmd_play(a, s: Settings) -> int:
     st = core.status(s)
+    if a.or_gui and not (st.engine and st.game_ok):
+        # Started from a Steam shortcut before the game is set up: show the window instead.
+        from .gui.app import main as gui_main
+        return gui_main([])
     if not st.engine:
         print("VERA20K engine not found", file=sys.stderr)
         return 1
@@ -104,6 +108,27 @@ def cmd_play(a, s: Settings) -> int:
         print(engine.tail(engine.launch_log()), file=sys.stderr)
         print(f"\nVERA20K exited with code {code}. Full log: {engine.launch_log()}", file=sys.stderr)
     return code
+
+
+def cmd_add_to_steam(a, s: Settings) -> int:
+    from . import steam_shortcut as ss
+    users = ss.find_users()
+    if not users:
+        print("No Steam account found (log in to Steam once first)", file=sys.stderr)
+        return 1
+    if ss.steam_running():
+        print("Steam is running. Close it (Steam > Exit), then run this again.", file=sys.stderr)
+        return 1
+    from .gui.artwork import make_art
+    cached = {} if a.drawn_art else ss.cached_art()
+    art, source = make_art(a.name, cached)
+    for user in users if a.all_accounts else users[:1]:
+        r = ss.add_to_steam(user, a.name, art)
+        who = user.persona or user.account_id
+        print(f"{'Updated' if r.updated else 'Added'} \"{r.name}\" for Steam account {who} (id {r.app_id})")
+    print("Artwork: " + ", ".join(f"{k} ({v})" for k, v in source.items()))
+    print("Start Steam: it's in your library under Non-Steam games.")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,10 +155,15 @@ def main(argv: list[str] | None = None) -> int:
     g = p.add_mutually_exclusive_group()
     g.add_argument("--mod")
     g.add_argument("--no-mod", action="store_true")
+    p.add_argument("--or-gui", action="store_true", help="open the window instead if the game isn't set up yet")
+    p = sub.add_parser("add-to-steam", help="add the game to your Steam library, with artwork")
+    p.add_argument("--name", default="Red Alert 2 Remaster Project")
+    p.add_argument("--drawn-art", action="store_true", help="use the launcher's own artwork, not Steam's RA2 art")
+    p.add_argument("--all-accounts", action="store_true", help="every Steam account on this PC, not just the last")
     a = ap.parse_args(argv)
     s = Settings.load()
     return {"detect": cmd_detect, "import": cmd_import, "mods": cmd_mods, "import-mod": cmd_import_mod,
-            "play": cmd_play, "hd": cmd_hd, "gui": lambda a, s: main([])}[a.cmd](a, s)
+            "play": cmd_play, "hd": cmd_hd, "add-to-steam": cmd_add_to_steam, "gui": lambda a, s: main([])}[a.cmd](a, s)
 
 
 __all__ = ["main", "veraconfig"]

@@ -7,8 +7,8 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
-                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+                               QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from .. import __version__, core, engine, gamefiles, mods, paths, veraconfig
@@ -256,13 +256,18 @@ class MainWindow(QMainWindow):
         self.card = StatusCard()
         lay.addWidget(self.card)
 
-        btns = QHBoxLayout()
-        btns.setSpacing(8)
-        btns.addWidget(button("Import mod…", "package", slot=self.import_mod))
-        btns.addWidget(button("Re-import game files", "refresh", slot=self.reimport))
-        btns.addWidget(button("Open data folder", "folder", slot=self.open_data))
-        btns.addWidget(button("VERA20K settings", "settings", slot=self.open_vera_settings))
-        btns.addStretch(1)
+        btns = QGridLayout()
+        btns.setHorizontalSpacing(8)
+        btns.setVerticalSpacing(8)
+        for i, b in enumerate((
+                button("Import mod…", "package", slot=self.import_mod),
+                button("Add to Steam", "plus", slot=self.add_to_steam),
+                button("Re-import game files", "refresh", slot=self.reimport),
+                button("Open data folder", "folder", slot=self.open_data),
+                button("VERA20K settings", "settings", slot=self.open_vera_settings))):
+            btns.addWidget(b, i // 3, i % 3)
+        for c in range(3):
+            btns.setColumnStretch(c, 1)
         lay.addLayout(btns)
 
         self.log_box = QFrame()
@@ -647,6 +652,23 @@ class MainWindow(QMainWindow):
         if not cfg.exists() and self.status and self.status.game_ok:
             core.link_config(self.settings)
         self._open(cfg)
+
+    def add_to_steam(self) -> None:
+        from .. import steam_shortcut as ss
+        from .steam_dialog import AddToSteamDialog
+        users = ss.find_users()
+        if not users:
+            self._error("Steam not found", "Couldn't find a Steam account on this PC. Start Steam and log in once, "
+                                           "then try again.")
+            return
+        dlg = AddToSteamDialog(self, users)
+        if dlg.exec() and dlg.result_info:
+            r = dlg.result_info
+            self.statusline.setText(f"{'Updated' if r.updated else 'Added'} \"{r.name}\" in Steam")
+            QMessageBox.information(self, "Added to Steam",
+                                    f"\"{r.name}\" is in your Steam library{' (updated)' if r.updated else ''}.\n\n"
+                                    "Start Steam and look under Non-Steam games. Playing it from Steam starts the "
+                                    "game with the mod you picked last.")
 
     def choose_engine(self) -> None:
         f, _ = QFileDialog.getOpenFileName(self, "Choose a VERA20K AppImage or vera20k binary", str(Path.home()),

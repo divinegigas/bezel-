@@ -11,6 +11,8 @@ It has the same look as Bezel Builder.
   last 50 lines of its output are shown.
 - **Mods:** *Import mod…* (or drag a file onto the window) takes a `.zip`, a `.7z` or an extracted folder. It installs
   the mod exactly the way VERA20K's own *Options → Mods → Add Mod* does, so either way gives the same result.
+- **Add to Steam:** one button puts the game in your Steam library with artwork, so you can start it from Big
+  Picture or a Steam Deck-style setup straight into the game.
 - **HD art:** a checkbox for VERA20K's HD art option, switched on for you when an HD pack is imported.
 - **Offline:** the launcher makes no network calls, and no game files are included.
 
@@ -30,6 +32,7 @@ Gear Lever adds it to the app menu. The same file also works as a command line:
 ./RA2_Launcher-x86_64.AppImage import                 # copy the game from Steam (or: import --from PATH)
 ./RA2_Launcher-x86_64.AppImage import-mod ~/Downloads/YuriHD2D.zip --name YuriHD2D
 ./RA2_Launcher-x86_64.AppImage hd on                  # VERA20K's HD art option
+./RA2_Launcher-x86_64.AppImage add-to-steam           # add it to your Steam library (close Steam first)
 ./RA2_Launcher-x86_64.AppImage play --mod YuriHD2D    # or --no-mod
 ```
 
@@ -47,6 +50,23 @@ changed. If a download has an extra wrapper folder, which in-game Add Mod would 
 The **HD art** checkbox is VERA20K's Options → HD art setting: `[VERA] HdArt=yes|no` in `VERA.INI`. VERA20K creates
 `VERA.INI` on its first start, by importing your RA2 settings. If you tick the box before that, the launcher waits
 and applies it right after the game first starts. In that one case, switch HD on in Options for the very first session.
+
+### Add to Steam
+
+Close Steam first (Steam → Exit), because Steam rewrites its shortcut list when it quits. Then press **Add to Steam**,
+keep or change the name (default *Red Alert 2 Remaster Project*), pick the artwork, and confirm. Start Steam again and
+the game is under *Non-Steam games*.
+
+- **What Steam starts:** this AppImage with `play --or-gui`, i.e. straight into the game with the mod you picked last.
+  If the game files aren't imported yet, the launcher window opens instead.
+- **Artwork:** "Red Alert 2 artwork from Steam" reuses the images Steam has already downloaded for the game you own
+  (`appcache/librarycache/2229850`), cropped to the right sizes. "Launcher artwork" is drawn locally in the
+  launcher's style. Nothing is downloaded either way.
+- **Where it's written:** `userdata/<your account>/config/shortcuts.vdf` (the previous copy is saved as
+  `shortcuts.vdf.bak`) and the images in `userdata/<account>/config/grid/`. Your other non-Steam games are left as
+  they are. Pressing the button again updates the same entry, so play time and collections stay.
+- **Keep the AppImage where it is**, since the shortcut points at its path. If you move it, press Add to Steam again.
+- **Flatpak Steam** can only start it if it's allowed to see the AppImage's folder (Flatseal → Steam → Filesystem).
 
 ## Where things live
 
