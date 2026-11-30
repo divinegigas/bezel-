@@ -46,6 +46,25 @@ fn human_bytes(b: u64) -> String {
     }
 }
 
+/// A path for reading: the home folder shown as `~`.
+pub fn tilde(p: &Path) -> String {
+    match std::env::var_os("HOME").map(PathBuf::from) {
+        Some(h) if h.as_os_str().len() > 1 => match p.strip_prefix(&h) {
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => p.display().to_string(),
+        },
+        _ => p.display().to_string(),
+    }
+}
+
+/// The same inside free text (a `writes` line).
+pub fn tilde_text(t: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(h) if h.len() > 1 => t.replace(&format!("{h}/"), "~/"),
+        _ => t.to_string(),
+    }
+}
+
 /// Shell-style quoting for display.
 pub fn quote(arg: &str) -> String {
     if !arg.is_empty()
@@ -98,7 +117,7 @@ impl Plan {
                     before: None,
                     after,
                 } => {
-                    let _ = writeln!(out, "* create {}:", path.display());
+                    let _ = writeln!(out, "* create {}:", tilde(path));
                     for l in after.lines() {
                         let _ = writeln!(out, "    + {l}");
                     }
@@ -108,7 +127,7 @@ impl Plan {
                     before: Some(b),
                     after,
                 } => {
-                    let _ = writeln!(out, "* edit {} (a backup is kept as .bak):", path.display());
+                    let _ = writeln!(out, "* edit {} (a backup is kept as .bak):", tilde(path));
                     for l in diff(b, after).lines() {
                         let _ = writeln!(out, "    {l}");
                     }
@@ -117,17 +136,17 @@ impl Plan {
                     let size = bytes
                         .map(|b| format!(", about {}", human_bytes(b)))
                         .unwrap_or_default();
-                    let _ = writeln!(out, "* create {} ({what}{size})", path.display());
+                    let _ = writeln!(out, "* create {} ({what}{size})", tilde(path));
                 }
                 Change::Run { argv, writes } => {
                     let cmd: Vec<String> = argv.iter().map(|a| quote(a)).collect();
                     let _ = writeln!(out, "* run {}", cmd.join(" "));
                     for w in writes {
-                        let _ = writeln!(out, "    writes {w}");
+                        let _ = writeln!(out, "    writes {}", tilde_text(w));
                     }
                 }
                 Change::Note(n) => {
-                    let _ = writeln!(out, "  note: {n}");
+                    let _ = writeln!(out, "  note: {}", tilde_text(n));
                 }
             }
         }

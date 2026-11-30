@@ -75,6 +75,40 @@ pub fn args(cfg: &Config, layout: &Layout, extra: &[String]) -> Vec<String> {
     a
 }
 
+/// Where the cutscenes come from, if anywhere: the game folder's `movies/` (the CD import puts the
+/// disc's VQAs there; Gruntmods ships 0-byte placeholders), `<user dir>/Movies` (cutscene
+/// installers) or a PlayStation image.
+pub fn cutscene_source(cfg: &Config, layout: &Layout) -> Option<String> {
+    let real_vqas = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("vqa"))
+                    && e.metadata().map(|m| m.len() > 0).unwrap_or(false)
+            })
+            .count()
+    };
+    if let Some(game) = cfg.data_dir.as_deref().and_then(Path::parent) {
+        if let Some(movies) = wl_core::fsops::find_child_nocase(game, "movies") {
+            let n = real_vqas(&movies);
+            if n > 0 {
+                return Some(format!("{n} movies in the game folder"));
+            }
+        }
+    }
+    let n = real_vqas(&layout.movies());
+    if n > 0 {
+        return Some(format!("{n} movies from a cutscene installer"));
+    }
+    cfg.ps1_image
+        .as_ref()
+        .map(|p| format!("PlayStation disc {}", p.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

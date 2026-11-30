@@ -4,6 +4,7 @@
 use clap::{Parser, Subcommand};
 use game_d2k::config::{Config, FolderMode};
 use game_d2k::import::{self, Action};
+
 use game_d2k::paths::{self, Layout};
 use game_d2k::settings::{self, Preset};
 use game_d2k::{artpack, launch, source, system};
@@ -222,54 +223,21 @@ fn do_import(ctx: &mut Ctx, path: &Path, in_place: bool) -> Result<(), String> {
     if !ctx.confirm(&ip.plan) {
         return Ok(());
     }
-    ip.plan
-        .apply_edits()
-        .map_err(|e| format!("cannot write settings.ini: {e}"))?;
-    match ip.action {
-        Action::RunD2k { args, cutscenes } => {
-            let log = paths::launcher_log_dir().join("opend2k-import.log");
-            let mut last_pct = None;
-            let outcome = import::run_install(&d2k_path, &args, Some(&log), &mut |l| {
-                if let Some((pct, done, total)) = import::parse_progress(l) {
-                    if last_pct != Some(pct) {
-                        println!("  {pct:3}%  {done}/{total} files");
-                        last_pct = Some(pct);
-                    }
-                } else {
-                    println!("  d2k: {l}");
-                }
-            })?;
-            if let Some(d) = outcome.data_dir {
-                println!("Game data ready: {}", d.display());
-                ctx.cfg.data_dir = Some(d);
-            } else if cutscenes || outcome.movies_dir.is_some() {
-                println!("Cutscenes installed into {}", ctx.layout.movies().display());
+    let log = paths::launcher_log_dir().join("opend2k-import.log");
+    let mut last = -1i32;
+    let done = import::execute(&ip, &d2k_path, Some(&log), &mut |e| match e {
+        import::Event::Progress(f, text) => {
+            let pct = (f * 100.0) as i32;
+            if pct / 10 != last / 10 {
+                println!("  {pct:3}%  {text}");
+                last = pct;
             }
         }
-        Action::CopyFolder { from, to } => {
-            if let Some(parent) = to.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let mut last = 0u64;
-            wl_core::fsops::copy_tree(&from, &to, &mut |p| {
-                let pct = (p.bytes_done * 100)
-                    .checked_div(p.bytes_total)
-                    .unwrap_or(100);
-                if pct >= last + 10 || pct == 100 && last != 100 {
-                    println!("  {pct:3}%  {}/{} files", p.files_done, p.files_total);
-                    last = pct;
-                }
-                true
-            })
-            .map_err(|e| format!("copy failed: {e}"))?;
-            let d =
-                source::normalize_data_dir(&to).ok_or("the copy has no complete data folder")?;
-            println!("Game data ready: {}", d.display());
-            ctx.cfg.data_dir = Some(d);
-        }
-        Action::UseFolder { data_dir } => ctx.cfg.data_dir = Some(data_dir),
-        Action::SetPs1 { image } => ctx.cfg.ps1_image = Some(image),
-    }
+        import::Event::Line(l) => println!("  d2k: {l}"),
+    })?;
+    println!("{}", done.summary);
+    done.apply_to(&mut ctx.cfg);
+    ctx.cfg.setup_done = true;
     ctx.save()
 }
 

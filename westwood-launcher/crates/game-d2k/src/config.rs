@@ -31,6 +31,8 @@ pub struct Config {
     /// A PlayStation disc image for its cutscenes (`--ps1`).
     pub ps1_image: Option<PathBuf>,
     pub folder_mode: FolderMode,
+    /// The first-run wizard was finished or skipped.
+    pub setup_done: bool,
 }
 
 fn path_of(ini: &Ini, key: &str) -> Option<PathBuf> {
@@ -55,6 +57,7 @@ impl Config {
                 Some("link") => FolderMode::Link,
                 _ => FolderMode::Copy,
             },
+            setup_done: ini.get(SECTION, "setup_done").map(str::trim) == Some("1"),
         };
         Ok((cfg, ini))
     }
@@ -84,6 +87,11 @@ impl Config {
                 "copy"
             },
         );
+        ini.set(
+            SECTION,
+            "setup_done",
+            if self.setup_done { "1" } else { "0" },
+        );
         wl_core::plan::write_atomic(file, ini.render().as_bytes(), false)
     }
 }
@@ -102,6 +110,7 @@ mod tests {
             data_dir: Some("/g/data".into()),
             preset: Some(Preset::ThreeD),
             folder_mode: FolderMode::Link,
+            setup_done: true,
             ..c
         };
         let mut ini = ini;

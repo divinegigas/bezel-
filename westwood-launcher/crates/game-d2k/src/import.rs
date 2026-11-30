@@ -253,6 +253,107 @@ pub fn run_install(
     Ok(outcome)
 }
 
+/// What an import reports while it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// 0.0 ..= 1.0, with a short text ("123/456 files").
+    Progress(f32, String),
+    /// A line of d2k's output.
+    Line(String),
+}
+
+/// What an accepted import changed in the launcher's config.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Done {
+    pub data_dir: Option<PathBuf>,
+    pub ps1_image: Option<PathBuf>,
+    pub cutscenes: bool,
+    /// One line for the user.
+    pub summary: String,
+}
+
+impl Done {
+    pub fn apply_to(&self, cfg: &mut Config) {
+        if let Some(d) = &self.data_dir {
+            cfg.data_dir = Some(d.clone());
+        }
+        if let Some(p) = &self.ps1_image {
+            cfg.ps1_image = Some(p.clone());
+        }
+    }
+}
+
+/// Performs an accepted plan: its file edits, then its action. Runs on any thread.
+pub fn execute(
+    ip: &ImportPlan,
+    d2k: &Path,
+    log: Option<&Path>,
+    ev: &mut dyn FnMut(Event),
+) -> Result<Done, String> {
+    ip.plan
+        .apply_edits()
+        .map_err(|e| format!("cannot write settings.ini: {e}"))?;
+    match &ip.action {
+        Action::RunD2k { args, cutscenes } => {
+            let outcome = run_install(d2k, args, log, &mut |l| match parse_progress(l) {
+                Some((pct, done, total)) => ev(Event::Progress(
+                    pct as f32 / 100.0,
+                    format!("{done}/{total} files"),
+                )),
+                None => ev(Event::Line(l.to_string())),
+            })?;
+            match outcome.data_dir {
+                Some(d) => Ok(Done {
+                    summary: format!("Game data ready: {}", d.display()),
+                    data_dir: Some(d),
+                    ..Done::default()
+                }),
+                None if *cutscenes || outcome.movies_dir.is_some() => Ok(Done {
+                    cutscenes: true,
+                    summary: "Cutscenes installed.".into(),
+                    ..Done::default()
+                }),
+                None => Err("d2k finished but reported no data folder".into()),
+            }
+        }
+        Action::CopyFolder { from, to } => {
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            wl_core::fsops::copy_tree(from, to, &mut |p| {
+                let f = if p.bytes_total == 0 {
+                    1.0
+                } else {
+                    p.bytes_done as f32 / p.bytes_total as f32
+                };
+                ev(Event::Progress(
+                    f,
+                    format!("{}/{} files", p.files_done, p.files_total),
+                ));
+                true
+            })
+            .map_err(|e| format!("copy failed: {e}"))?;
+            let d = normalize_data_dir(to).ok_or("the copy has no complete data folder")?;
+            Ok(Done {
+                summary: format!("Game data ready: {}", d.display()),
+                data_dir: Some(d),
+                ..Done::default()
+            })
+        }
+        Action::UseFolder { data_dir } => Ok(Done {
+            summary: format!("Using {}", data_dir.display()),
+            data_dir: Some(data_dir.clone()),
+            ..Done::default()
+        }),
+        Action::SetPs1 { image } => Ok(Done {
+            summary: format!("PlayStation cutscenes from {}", image.display()),
+            ps1_image: Some(image.clone()),
+            cutscenes: true,
+            ..Done::default()
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +428,36 @@ mod tests {
                 data_dir: game.join("data")
             }
         );
+    }
+
+    #[test]
+    fn executes_copy_and_ps1() {
+        let d = tempfile::tempdir().unwrap();
+        let layout = Layout::new(Some(&d.path().join("user")));
+        let game = d.path().join("src/Dune 2000");
+        std::fs::create_dir_all(game.join("data/bin")).unwrap();
+        std::fs::write(game.join("data/DATA.R16"), b"x").unwrap();
+        std::fs::write(game.join("data/bin/Templates.bin"), b"x").unwrap();
+        let src = crate::source::classify(&game).unwrap();
+        let ip = plan_import(&src, &layout, &Config::default(), Path::new("d2k")).unwrap();
+        let mut events = 0;
+        let done = execute(&ip, Path::new("d2k"), None, &mut |_| events += 1).unwrap();
+        assert!(events > 0);
+        let data = layout.game_data().join("Dune 2000/Dune 2000/data");
+        assert_eq!(done.data_dir.as_deref(), Some(data.as_path()));
+        let mut cfg = Config::default();
+        done.apply_to(&mut cfg);
+        assert_eq!(cfg.data_dir, Some(data));
+
+        let ps1 = Source::Ps1Disc {
+            path: "/x/ps1.cue".into(),
+            boot: "SLUS_009.88".into(),
+        };
+        let ip = plan_import(&ps1, &layout, &cfg, Path::new("d2k")).unwrap();
+        let done = execute(&ip, Path::new("d2k"), None, &mut |_| {}).unwrap();
+        assert!(done.cutscenes);
+        done.apply_to(&mut cfg);
+        assert_eq!(cfg.ps1_image.as_deref(), Some(Path::new("/x/ps1.cue")));
+        assert!(cfg.data_dir.is_some(), "a PS1 import keeps the game data");
     }
 }
