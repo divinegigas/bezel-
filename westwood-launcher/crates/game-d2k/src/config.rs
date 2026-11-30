@@ -31,6 +31,8 @@ pub struct Config {
     /// A PlayStation disc image for its cutscenes (`--ps1`).
     pub ps1_image: Option<PathBuf>,
     pub folder_mode: FolderMode,
+    /// The offline archive folder (None: looked for next to the AppImage, see archive::candidates).
+    pub archive_dir: Option<PathBuf>,
     /// The first-run wizard was finished or skipped.
     pub setup_done: bool,
 }
@@ -57,6 +59,7 @@ impl Config {
                 Some("link") => FolderMode::Link,
                 _ => FolderMode::Copy,
             },
+            archive_dir: path_of(&ini, "archive_dir"),
             setup_done: ini.get(SECTION, "setup_done").map(str::trim) == Some("1"),
         };
         Ok((cfg, ini))

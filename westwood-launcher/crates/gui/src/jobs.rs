@@ -17,6 +17,8 @@ pub enum Msg {
 pub enum Outcome {
     Import(import::Done),
     ArtPack(PathBuf),
+    /// How many packs were installed from the offline archive.
+    Archive(usize),
     Game {
         ok: bool,
         status: String,

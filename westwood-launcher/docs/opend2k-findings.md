@@ -15,6 +15,8 @@ tested with your `.cue`/`.bin`. To check it, run `westwood-launcher opend2k iden
   can't read. OpenD2K has its own reader (`src/formats/is3.cpp`).
 - **Multiplayer exists in 0.0.4.** It covers internet (lobby servers in 3 regions), LAN, co-op and replays. It
   makes no connections unless you open Main menu → Multiplayer. It's still a non-goal for the launcher.
+- **The art packs are CC BY-NC-SA 4.0, not CC BY-SA.** That's what the 0.0.4 release manifest says. The
+  exception is photo terrain, which is CC0. Personal use is fine.
 - **There is no `--help`.** It prints "Ignoring unknown option --help" and starts the game. The flags are
   listed below.
 

@@ -5,6 +5,7 @@
 use crate::jobs::{Job, Kind, Msg, Outcome};
 use eframe::egui::{self, Color32, RichText};
 use egui_file_dialog::FileDialog;
+use game_d2k::archive::{self, Archive};
 use game_d2k::artpack::{self, ZipPlan};
 use game_d2k::config::{Config, FolderMode};
 use game_d2k::import::{self, Action, ImportPlan};
@@ -72,6 +73,7 @@ enum PickFor {
 enum Pending {
     Import(Box<ImportPlan>),
     ArtPack(ZipPlan),
+    Archive(Vec<String>),
     Offline,
     OfflineThenPlay,
 }
@@ -111,6 +113,8 @@ pub struct App {
     vulkan: Vulkan,
     binary_text: String,
     user_dir_text: String,
+    archive: Option<Archive>,
+    archive_text: String,
     /// A file given on the command line or dropped on the window, handled on the next frame.
     pending_open: Option<PathBuf>,
 }
@@ -176,6 +180,7 @@ impl App {
         } else {
             Page::Wizard(Step::Data)
         };
+        let cfg_archive = cfg.archive_dir.clone();
         let binary_text = cfg
             .binary
             .as_ref()
@@ -201,6 +206,11 @@ impl App {
             vulkan: system::vulkan(),
             binary_text,
             user_dir_text,
+            archive: archive::find(cfg_archive.as_deref()),
+            archive_text: cfg_archive
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
             pending_open: open,
         }
     }
@@ -357,6 +367,42 @@ impl App {
                     },
                 ));
             }
+            Pending::Archive(names) => {
+                let Some(a) = self.archive.clone() else {
+                    return;
+                };
+                let layout = self.layout.clone();
+                self.push_log(format!("--- {}", plan.title));
+                self.job = Some(Job::spawn(
+                    ctx,
+                    Kind::ArtPack,
+                    "Installing from the offline archive",
+                    move |rep| {
+                        let mut n = 0;
+                        for name in &names {
+                            let item = a
+                                .item(name)
+                                .ok_or_else(|| format!("no pack {name} in the archive"))?;
+                            let dest = archive::install(&a, item, &layout, &mut |p| match p {
+                                archive::Progress::Checking(i, f) => {
+                                    rep.send(Msg::Progress(f, format!("checking {}", i.title)))
+                                }
+                                archive::Progress::Unpacking(i, f) => {
+                                    rep.send(Msg::Progress(f, format!("unpacking {}", i.title)))
+                                }
+                            })?;
+                            rep.send(Msg::Line(format!(
+                                "installed {} {} -> {}",
+                                item.name,
+                                item.version,
+                                dest.display()
+                            )));
+                            n += 1;
+                        }
+                        Ok(Outcome::Archive(n))
+                    },
+                ));
+            }
             Pending::Offline | Pending::OfflineThenPlay => {
                 if let Err(e) = plan.apply_edits() {
                     return self.info("Could not change settings.ini", e.to_string());
@@ -387,7 +433,16 @@ impl App {
                 }
             }
             Ok(Outcome::ArtPack(dir)) => {
-                self.notice = Some((true, format!("Installed {}", dir.display())));
+                self.notice = Some((true, format!("Installed {}", tilde(&dir))));
+            }
+            Ok(Outcome::Archive(n)) => {
+                self.notice = Some((
+                    true,
+                    format!(
+                        "Installed {n} pack{} from the offline archive.",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                ));
             }
             Ok(Outcome::Game { ok: true, .. }) => {
                 self.notice = Some((true, "The game exited normally.".into()))
@@ -660,6 +715,92 @@ impl App {
         });
     }
 
+    /// The offline archive's packs: what is there, what is installed, Install buttons.
+    fn archive_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(a) = self.archive.clone() else {
+            ui.label(
+                RichText::new(
+                    "No offline archive found. Keep the offline-archive folder made by \
+                     fetch-offline-archive.sh next to the AppImage, or set its place under Advanced.",
+                )
+                .weak(),
+            );
+            return;
+        };
+        ui.label(
+            RichText::new(format!(
+                "OpenD2K {} release copy in {}",
+                a.version,
+                tilde(&a.dir)
+            ))
+            .weak(),
+        );
+        let ok = ok_color(ui);
+        let warn = ui.visuals().warn_fg_color;
+        let mut chosen: Option<Vec<String>> = None;
+        egui::Grid::new("archive")
+            .num_columns(4)
+            .spacing([14.0, 4.0])
+            .striped(true)
+            .show(ui, |ui| {
+                for i in &a.items {
+                    ui.label(&i.title).on_hover_text(&i.name);
+                    ui.label(format!(
+                        "{} MB{}",
+                        i.size >> 20,
+                        if i.for3d { " · 3D" } else { "" }
+                    ));
+                    let installed = i.installed_version(&self.layout);
+                    let label = if installed.is_some() {
+                        "Reinstall"
+                    } else {
+                        "Install"
+                    };
+                    if ui
+                        .add_enabled(!self.busy() && i.present(), egui::Button::new(label))
+                        .clicked()
+                    {
+                        chosen = Some(vec![i.name.clone()]);
+                    }
+                    match (&installed, i.present()) {
+                        (_, false) => value(ui, "not in the archive", Some(warn)),
+                        (Some(v), _) if *v == i.version => value(ui, "installed", Some(ok)),
+                        (Some(v), _) if v.is_empty() => {
+                            value(ui, "installed (version unknown)", None)
+                        }
+                        (Some(v), _) => value(
+                            ui,
+                            &format!("installed {v}, archive has {}", i.version),
+                            Some(warn),
+                        ),
+                        (None, _) => value(ui, "not installed", None),
+                    }
+                    ui.end_row();
+                }
+            });
+        let missing3d: Vec<String> = a
+            .items
+            .iter()
+            .filter(|i| i.for3d && i.present() && !i.up_to_date(&self.layout))
+            .map(|i| i.name.clone())
+            .collect();
+        if !missing3d.is_empty()
+            && ui
+                .add_enabled(!self.busy(), egui::Button::new("Install everything for 3D"))
+                .clicked()
+        {
+            chosen = Some(missing3d);
+        }
+        if let Some(names) = chosen {
+            let items: Vec<&archive::Item> = names.iter().filter_map(|n| a.item(n)).collect();
+            let plan = archive::install_plan(&a, &items, &self.layout);
+            self.modal = Some(Modal::Confirm {
+                plan,
+                then: Pending::Archive(names),
+            });
+        }
+    }
+
     fn preset_ui(&mut self, ui: &mut egui::Ui) {
         let has3d = artpack::has_3d_pack(&self.layout.artpacks());
         let mut choice = self.cfg.preset;
@@ -780,7 +921,7 @@ impl App {
             }
             Step::ArtPack => {
                 ui.heading("Art pack (optional)");
-                ui.label("The OpenD2K art pack zip (from the OpenD2K release page, downloaded by you) adds the redesigned art and is needed for 3D.");
+                ui.label("The OpenD2K art packs add the redesigned art and are needed for 3D. Install them from the offline archive, or import a zip you downloaded.");
                 let packs = artpack::installed(&self.layout.artpacks());
                 if !packs.is_empty() {
                     let names: Vec<String> = packs
@@ -792,6 +933,8 @@ impl App {
                             .color(ok_color(ui)),
                     );
                 }
+                ui.add_space(6.0);
+                self.archive_ui(ui);
                 ui.add_space(6.0);
                 ui.add_enabled_ui(!self.busy(), |ui| {
                     if ui.button("Import art pack zip…").clicked() {
@@ -981,6 +1124,14 @@ impl App {
                     });
             });
         ui.add_space(4.0);
+        egui::CollapsingHeader::new(RichText::new("Offline archive").strong())
+            .default_open(self.archive.as_ref().is_some_and(|a| {
+                a.items
+                    .iter()
+                    .any(|i| i.present() && !i.up_to_date(&self.layout))
+            }))
+            .show(ui, |ui| self.archive_ui(ui));
+        ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("Graphics").strong())
             .default_open(true)
             .show(ui, |ui| {
@@ -1054,6 +1205,25 @@ impl App {
                             };
                             self.save_cfg();
                         }
+                        ui.end_row();
+
+                        ui.label("Offline archive");
+                        ui.horizontal(|ui| {
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut self.archive_text)
+                                    .hint_text("offline-archive next to the AppImage")
+                                    .desired_width(360.0),
+                            );
+                            if r.lost_focus() {
+                                let t = self.archive_text.trim();
+                                let new = (!t.is_empty()).then(|| PathBuf::from(t));
+                                if new != self.cfg.archive_dir {
+                                    self.cfg.archive_dir = new;
+                                    self.save_cfg();
+                                    self.archive = archive::find(self.cfg.archive_dir.as_deref());
+                                }
+                            }
+                        });
                         ui.end_row();
 
                         ui.label("Launcher settings");

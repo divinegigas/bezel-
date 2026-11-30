@@ -168,10 +168,29 @@ pub fn install(
     artpacks: &Path,
     progress: &mut dyn FnMut(usize, usize),
 ) -> io::Result<PathBuf> {
-    fs::create_dir_all(artpacks)?;
-    let dest = artpacks.join(&z.name);
-    let stage = artpacks.join(format!(".install-{}", z.name));
-    let old = artpacks.join(format!(".old-{}", z.name));
+    install_into(z, &artpacks.join(&z.name), &[], progress)
+}
+
+/// Unpacks the pack folder of the zip as `dest` (staged next to it as `.install-<name>`, the old
+/// copy swapped out only once the new one is complete), adding `extra` files (name, contents).
+pub fn install_into(
+    z: &ZipPlan,
+    dest: &Path,
+    extra: &[(&str, String)],
+    progress: &mut dyn FnMut(usize, usize),
+) -> io::Result<PathBuf> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| io::Error::other("no parent folder"))?;
+    let name = dest
+        .file_name()
+        .ok_or_else(|| io::Error::other("no folder name"))?
+        .to_string_lossy()
+        .to_string();
+    fs::create_dir_all(parent)?;
+    let dest = dest.to_path_buf();
+    let stage = parent.join(format!(".install-{name}"));
+    let old = parent.join(format!(".old-{name}"));
     for p in [&stage, &old] {
         if p.exists() {
             fs::remove_dir_all(p)?;
@@ -199,6 +218,9 @@ pub fn install(
             io::copy(&mut f, &mut File::create(&out)?)?;
             done += 1;
             progress(done, z.files);
+        }
+        for (file, text) in extra {
+            fs::write(stage.join(file), text)?;
         }
         Ok(())
     })();

@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde_json = "1"
+sha2 = "0.10"
 wl-core.workspace = true
 zip.workspace = true
 

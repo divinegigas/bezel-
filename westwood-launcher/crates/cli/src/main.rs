@@ -7,7 +7,7 @@ use game_d2k::import::{self, Action};
 
 use game_d2k::paths::{self, Layout};
 use game_d2k::settings::{self, Preset};
-use game_d2k::{artpack, launch, source, system};
+use game_d2k::{archive, artpack, launch, source, system};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -73,6 +73,9 @@ enum D2k {
         /// OpenD2K's user folder (--user-dir); "default" for ~/.local/share/OpenD2K/Dune 2000
         #[arg(long)]
         user_dir: Option<String>,
+        /// The offline archive folder; "auto" to look next to the AppImage
+        #[arg(long)]
+        archive: Option<String>,
     },
 }
 
@@ -82,6 +85,19 @@ enum ArtpackCmd {
     Import { zip: PathBuf },
     /// List installed art packs
     List,
+    /// What the offline archive holds and what is installed from it
+    Archive,
+    /// Install packs from the offline archive (checked against their SHA-256 first)
+    InstallArchived {
+        /// Pack names from `artpack archive`
+        names: Vec<String>,
+        /// Everything 3D needs (the main pack and the 3D extras)
+        #[arg(long = "3d")]
+        three_d: bool,
+        /// Everything in the archive
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 struct Ctx {
@@ -193,6 +209,14 @@ fn status(ctx: &Ctx) {
             }
         );
     }
+    match archive::find(ctx.cfg.archive_dir.as_deref()) {
+        Some(a) => println!(
+            "offline archive: {} (OpenD2K {})",
+            a.dir.display(),
+            a.version
+        ),
+        None => println!("offline archive: not found"),
+    }
     match system::vulkan() {
         system::Vulkan::Available { drivers } => {
             println!("vulkan:         yes ({})", drivers.join(", "))
@@ -296,6 +320,92 @@ fn do_artpack_import(ctx: &Ctx, zip: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn find_archive(ctx: &Ctx) -> Result<archive::Archive, String> {
+    archive::find(ctx.cfg.archive_dir.as_deref()).ok_or_else(|| {
+        "no offline archive found (make one with packaging/fetch-offline-archive.sh; \
+         set it with `opend2k config --archive DIR`)"
+            .to_string()
+    })
+}
+
+fn archive_list(ctx: &Ctx) -> Result<(), String> {
+    let a = find_archive(ctx)?;
+    println!(
+        "Offline archive {} (OpenD2K {})",
+        a.dir.display(),
+        a.version
+    );
+    if let Some(t) = &a.tarball {
+        println!("  game release: {}", t.display());
+    }
+    for i in &a.items {
+        let state = match (i.present(), i.installed_version(&ctx.layout)) {
+            (false, _) => "not in the archive".to_string(),
+            (true, None) => "not installed".to_string(),
+            (true, Some(v)) if v == i.version => "installed".to_string(),
+            (true, Some(v)) if v.is_empty() => "installed (version unknown)".to_string(),
+            (true, Some(v)) => format!("installed {v}, archive has {}", i.version),
+        };
+        println!(
+            "  {:<20} {:>5} MB{}  {}",
+            i.name,
+            i.size >> 20,
+            if i.for3d { "  3D" } else { "    " },
+            state
+        );
+    }
+    Ok(())
+}
+
+fn archive_install(ctx: &Ctx, names: &[String], three_d: bool, all: bool) -> Result<(), String> {
+    let a = find_archive(ctx)?;
+    let mut items: Vec<&archive::Item> = Vec::new();
+    for i in &a.items {
+        if all && i.present() || three_d && i.for3d || names.contains(&i.name) {
+            items.push(i);
+        }
+    }
+    for n in names {
+        if a.item(n).is_none() {
+            return Err(format!("the archive has no pack named {n}"));
+        }
+    }
+    if items.is_empty() {
+        return Err("nothing chosen: give pack names, --3d or --all".into());
+    }
+    if let Some(m) = items.iter().find(|i| !i.present()) {
+        return Err(format!(
+            "{} is not in the archive ({})",
+            m.name,
+            m.zip.display()
+        ));
+    }
+    let plan = archive::install_plan(&a, &items, &ctx.layout);
+    if !ctx.confirm(&plan) {
+        return Ok(());
+    }
+    for i in items {
+        let mut last = (0u8, -1i32);
+        let dest = archive::install(&a, i, &ctx.layout, &mut |p| {
+            let (phase, f) = match p {
+                archive::Progress::Checking(_, f) => (0u8, f),
+                archive::Progress::Unpacking(_, f) => (1u8, f),
+            };
+            let pct = (f * 100.0) as i32;
+            if (phase, pct / 25) != (last.0, last.1 / 25) {
+                println!(
+                    "  {} {}: {pct}%",
+                    if phase == 0 { "checking" } else { "unpacking" },
+                    i.name
+                );
+                last = (phase, pct);
+            }
+        })?;
+        println!("Installed {} {} -> {}", i.name, i.version, dest.display());
+    }
+    Ok(())
+}
+
 fn do_launch(ctx: &Ctx, extra: &[String]) -> Result<ExitCode, String> {
     let d2k = ctx.d2k()?;
     for p in launch::check(&ctx.cfg, &ctx.layout) {
@@ -369,8 +479,30 @@ fn run(yes: bool, cmd: D2k) -> Result<ExitCode, String> {
                 println!("{}{}", p.name, if p.three_d { " (3D)" } else { "" });
             }
         }
+        D2k::Artpack {
+            cmd: ArtpackCmd::Archive,
+        } => archive_list(&ctx)?,
+        D2k::Artpack {
+            cmd:
+                ArtpackCmd::InstallArchived {
+                    names,
+                    three_d,
+                    all,
+                },
+        } => archive_install(&ctx, &names, three_d, all)?,
         D2k::Launch { extra } => return do_launch(&ctx, &extra),
-        D2k::Config { binary, user_dir } => {
+        D2k::Config {
+            binary,
+            user_dir,
+            archive,
+        } => {
+            if let Some(a) = archive {
+                ctx.cfg.archive_dir = if a == "auto" {
+                    None
+                } else {
+                    Some(PathBuf::from(a))
+                };
+            }
             if let Some(b) = binary {
                 ctx.cfg.binary = Some(b);
             }
